@@ -1,4 +1,4 @@
-# ShadowPad 0.2.5 — Windows hook overflow fix
+# ShadowPad 0.2.7 — Windows hook overflow fix
 
 This source bundle retains the Android app and GitHub Actions workflow. The Windows bridge has been updated:
 
