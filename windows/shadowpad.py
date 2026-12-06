@@ -240,7 +240,24 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
                 ("dwExtraInfo", ULONG_PTR)]
 
 
-HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_void_p)
+# Low-level hook callbacks use pointer-sized WPARAM/LPARAM values.  Using
+# c_void_p for LPARAM and leaving CallNextHookEx untyped makes ctypes default
+# to 32-bit C ints on 64-bit Windows, causing "OverflowError" in the hook.
+HOOKPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t
+)
+user32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, ctypes.c_void_p, ctypes.wintypes.DWORD)
+user32.SetWindowsHookExW.restype = ctypes.c_void_p
+user32.UnhookWindowsHookEx.argtypes = (ctypes.c_void_p,)
+user32.UnhookWindowsHookEx.restype = ctypes.wintypes.BOOL
+user32.CallNextHookEx.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.GetMessageW.argtypes = (ctypes.POINTER(ctypes.wintypes.MSG), ctypes.c_void_p, ctypes.wintypes.UINT, ctypes.wintypes.UINT)
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = (ctypes.POINTER(ctypes.wintypes.MSG),)
+user32.TranslateMessage.restype = ctypes.wintypes.BOOL
+user32.DispatchMessageW.argtypes = (ctypes.POINTER(ctypes.wintypes.MSG),)
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
 
 
 class App:
@@ -431,11 +448,11 @@ class App:
             return
         if button == self.bindings.get("select"):
             self.log(f"{button} pressed: new-area selection mode.")
-            self.open_overlay("select")
+            self.open_overlay("select", restore_main=False)
         elif button == self.bindings.get("move"):
             if state.get("rect"):
                 self.log(f"{button} pressed: show/move previous area.")
-                self.open_overlay("move")
+                self.open_overlay("move", restore_main=False)
             else:
                 self.log("Move shortcut pressed, but no area exists yet. Use the new-area shortcut first.")
 
@@ -449,7 +466,7 @@ class App:
         self.area.config(text="No area selected")
         self.log("Writing area cleared.")
 
-    def open_overlay(self, mode):
+    def open_overlay(self, mode, restore_main=True):
         if self.overlay is not None:
             return
         if mode == "move" and not state.get("rect"):
@@ -484,8 +501,12 @@ class App:
                 overlay.destroy()
             except tk.TclError:
                 pass
-            self.root.deiconify()
-            self.root.lift()
+            # A global shortcut should not bring the main ShadowPad window
+            # back after the user deliberately minimized it. Button-driven
+            # overlay actions keep the previous restore behavior.
+            if restore_main:
+                self.root.deiconify()
+                self.root.lift()
 
         def left_down(event):
             if mode == "select":
