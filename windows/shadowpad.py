@@ -21,26 +21,73 @@ import tkinter as tk
 from tkinter import ttk
 
 HOST, PORT = "0.0.0.0", 8765
-JPEG_QUALITY, STREAM_FPS = 62, 20
-MAX_FRAME_SIZE = (1600, 1000)
+JPEG_QUALITY, STREAM_FPS = 92, 20
+MAX_FRAME_SIZE = (2560, 1600)
 PIN = f"{secrets.randbelow(1_000_000):06d}"
 clients = set()
 state = {"rect": None, "drawing": False, "running": True}
 CONFIG_PATH = Path(__file__).with_name("shadowpad-settings.json")
 
 user32 = ctypes.windll.user32
-MOUSEEVENTF_LEFTDOWN = 0x0002
-MOUSEEVENTF_LEFTUP = 0x0004
 WM_XBUTTONDOWN = 0x020B
 XBUTTON1 = 0x0001  # commonly Mouse Button 4
 XBUTTON2 = 0x0002  # commonly Mouse Button 5
 WH_MOUSE_LL = 14
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+
+
+# Use SendInput rather than SetCursorPos for pen movement. Some annotation
+# applications consume the injected mouse stream and do not reliably treat a
+# cursor warp as a continuous drag.
+INPUT_MOUSE = 0
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.wintypes.LONG), ("dy", ctypes.wintypes.LONG),
+        ("mouseData", ctypes.wintypes.DWORD), ("dwFlags", ctypes.wintypes.DWORD),
+        ("time", ctypes.wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+class INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT)]
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", ctypes.wintypes.DWORD), ("u", INPUT_UNION)]
+
+user32.SendInput.argtypes = (ctypes.wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+user32.SendInput.restype = ctypes.wintypes.UINT
 
 
 def mouse_event(flags: int, x: int, y: int):
-    user32.SetCursorPos(int(x), int(y))
+    left = user32.GetSystemMetrics( SM_XVIRTUALSCREEN )
+    top = user32.GetSystemMetrics( SM_YVIRTUALSCREEN )
+    width = max(1, user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1)
+    height = max(1, user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1)
+    nx = max(0, min(65535, round((int(x) - left) * 65535 / width)))
+    ny = max(0, min(65535, round((int(y) - top) * 65535 / height)))
+    move_flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+    events = [INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(nx, ny, 0, move_flags, 0, 0))]
     if flags:
-        user32.mouse_event(flags, 0, 0, 0, 0)
+        events.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, flags, 0, 0)))
+    array = (INPUT * len(events))(*events)
+    sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
+    if sent != len(events):
+        # Do not silently fall back to cursor warping for pen strokes:
+        # a warp moves the pointer but does not reliably preserve a drag.
+        raise OSError(f"SendInput accepted {sent}/{len(events)} mouse events")
+
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 
 
 def ipv4_interfaces():
@@ -69,15 +116,22 @@ def capture_jpeg(rect):
     with mss.mss() as screen:
         shot = screen.grab({"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]})
     image = Image.frombytes("RGB", shot.size, shot.rgb)
-    image.thumbnail(MAX_FRAME_SIZE, Image.Resampling.BILINEAR)
+    # Preserve native pixels for small areas. For small crops PNG avoids JPEG
+    # ringing around fine text/pen strokes; larger captures use high-quality
+    # 4:4:4 JPEG to keep Wi-Fi bandwidth practical.
     output = io.BytesIO()
-    image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=False, progressive=False, subsampling=1)
+    if image.width <= 1100 and image.height <= 750:
+        image.save(output, format="PNG", optimize=False, compress_level=1)
+    else:
+        image.thumbnail(MAX_FRAME_SIZE, Image.Resampling.LANCZOS)
+        image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=False,
+                   progressive=False, subsampling=0)
     return output.getvalue()
 
 
 def apply_pen_point(action, nx, ny, rect):
-    x = round(rect[0] + max(0.0, min(1.0, float(nx))) * rect[2])
-    y = round(rect[1] + max(0.0, min(1.0, float(ny))) * rect[3])
+    x = round(rect[0] + max(0.0, min(1.0, float(nx))) * max(0, rect[2] - 1))
+    y = round(rect[1] + max(0.0, min(1.0, float(ny))) * max(0, rect[3] - 1))
     if action == "down":
         mouse_event(0, x, y)
         mouse_event(MOUSEEVENTF_LEFTDOWN, x, y)
@@ -121,7 +175,7 @@ async def handler(ws):
                             apply_pen_point("move", point[0], point[1], rect)
                 elif action in ("down", "move", "up"):
                     apply_pen_point(action, msg.get("x", 0), msg.get("y", 0), rect)
-            except (ValueError, TypeError, OverflowError):
+            except (ValueError, TypeError, OverflowError, OSError):
                 continue
     except websockets.ConnectionClosed:
         pass
@@ -180,6 +234,12 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
     ]
 
 
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", ctypes.c_uint), ("scanCode", ctypes.c_uint),
+                ("flags", ctypes.c_uint), ("time", ctypes.c_uint),
+                ("dwExtraInfo", ULONG_PTR)]
+
+
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_void_p)
 
 
@@ -192,6 +252,7 @@ class App:
         self.root.configure(bg="#101827")
         self.events = queue.SimpleQueue()
         self.overlay = None
+        self.recording_target = None
         self.hook_status = "Starting global mouse shortcut listener…"
         self.bindings = self.load_bindings()
 
@@ -203,25 +264,27 @@ class App:
         wrap = tk.Frame(root, bg="#101827", padx=22, pady=16)
         wrap.pack(fill="both", expand=True)
         tk.Label(wrap, text="SHADOWPAD", font=("Segoe UI", 22, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w")
-        tk.Label(wrap, text="Windows bridge • PDF Annotator • configurable mouse shortcuts", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(0, 10))
+        tk.Label(wrap, text="Windows bridge • continuous pen input • configurable mouse shortcuts", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(0, 10))
 
         self.info = tk.Label(wrap, text="Server starting…", font=("Segoe UI", 10), fg="#7dd3fc", bg="#101827", justify="left", anchor="w")
         self.info.pack(fill="x")
         self.pin = tk.Label(wrap, text=f"PAIRING PIN   {PIN}", font=("Consolas", 17, "bold"), fg="#a7f3d0", bg="#1c2a3d", padx=12, pady=9)
         self.pin.pack(fill="x", pady=9)
 
-        tk.Label(wrap, text="GLOBAL MOUSE SHORTCUTS", font=("Segoe UI", 10, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w", pady=(6, 3))
+        tk.Label(wrap, text="GLOBAL SHORTCUTS", font=("Segoe UI", 10, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w", pady=(6, 3))
         binds = tk.Frame(wrap, bg="#101827")
         binds.pack(fill="x")
         tk.Label(binds, text="New selection", fg="#d7e2ef", bg="#101827", width=18, anchor="w").grid(row=0, column=0, sticky="w", pady=4)
         self.select_var = tk.StringVar(value=self.bindings["select"])
         self.select_combo = ttk.Combobox(binds, textvariable=self.select_var, state="readonly", values=("Mouse Button 4", "Mouse Button 5", "Disabled"), width=20)
         self.select_combo.grid(row=0, column=1, sticky="w", padx=5)
+        ttk.Button(binds, text="Record key", command=lambda: self.begin_recording("select")).grid(row=0, column=2, padx=4)
         tk.Label(binds, text="Show/move old area", fg="#d7e2ef", bg="#101827", width=18, anchor="w").grid(row=1, column=0, sticky="w", pady=4)
         self.move_var = tk.StringVar(value=self.bindings["move"])
         self.move_combo = ttk.Combobox(binds, textvariable=self.move_var, state="readonly", values=("Mouse Button 4", "Mouse Button 5", "Disabled"), width=20)
         self.move_combo.grid(row=1, column=1, sticky="w", padx=5)
-        ttk.Button(binds, text="Save shortcuts", command=self.save_bindings).grid(row=0, column=2, rowspan=2, padx=12)
+        ttk.Button(binds, text="Record key", command=lambda: self.begin_recording("move")).grid(row=1, column=2, padx=4)
+        ttk.Button(binds, text="Save", command=self.save_bindings).grid(row=0, column=3, rowspan=2, padx=8)
         tk.Label(wrap, text="Default: Button 5 = draw a new area • Button 4 = show/move the previous area", fg="#93c5fd", bg="#101827", font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 7))
 
         ttk.Button(wrap, text="Select new writing area", command=lambda: self.open_overlay("select")).pack(fill="x", pady=3)
@@ -236,7 +299,7 @@ class App:
         tk.Label(wrap, text="DEBUG / STATUS", font=("Segoe UI", 9, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w", pady=(7, 2))
         self.debug = tk.Text(wrap, height=5, bg="#0b1220", fg="#a7f3d0", insertbackground="white", relief="flat", font=("Consolas", 8), wrap="word")
         self.debug.pack(fill="x")
-        self.log("App started. Waiting for global mouse hook and Android connection.")
+        self.log("App started. SendInput pen stream enabled; waiting for Android connection.")
         self.log(f"Pairing PIN: {PIN}")
         self.update_info()
         self.start_mouse_hook()
@@ -257,8 +320,9 @@ class App:
             if CONFIG_PATH.exists():
                 saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 for key in defaults:
-                    if saved.get(key) in ("Mouse Button 4", "Mouse Button 5", "Disabled"):
-                        defaults[key] = saved[key]
+                    value = saved.get(key)
+                    if value in ("Mouse Button 4", "Mouse Button 5", "Disabled") or (isinstance(value, str) and value.startswith("Key: ")):
+                        defaults[key] = value
         except Exception:
             pass
         return defaults
@@ -274,16 +338,37 @@ class App:
         except OSError as exc:
             self.log(f"Could not save shortcuts: {exc}")
 
+    def begin_recording(self, target):
+        self.recording_target = target
+        label = "New selection" if target == "select" else "Show/move old area"
+        self.log(f"Press a keyboard key now to bind it to: {label}. ESC cancels.")
+
+    @staticmethod
+    def key_name(vk, scan):
+        if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
+            return chr(vk)
+        if 0x70 <= vk <= 0x87:
+            return f"F{vk - 0x6F}"
+        names = {0x08:"Backspace", 0x09:"Tab", 0x0D:"Enter", 0x1B:"ESC",
+                 0x20:"Space", 0x21:"PageUp", 0x22:"PageDown", 0x23:"End",
+                 0x24:"Home", 0x25:"Left", 0x26:"Up", 0x27:"Right", 0x28:"Down",
+                 0x2D:"Insert", 0x2E:"Delete", 0x5B:"LeftWin", 0x5C:"RightWin"}
+        return names.get(vk, f"VK_{vk:02X}")
+
     def start_mouse_hook(self):
         def hook_thread():
-            callback = HOOKPROC(self._mouse_hook_callback)
-            self._hook_callback = callback  # keep callback alive
-            module = ctypes.windll.kernel32.GetModuleHandleW(None)
-            handle = user32.SetWindowsHookExW(WH_MOUSE_LL, callback, module, 0)
-            if not handle:
-                self.events.put(("log", "Global mouse hook failed. Try running normally; another security tool may block it."))
-                return
-            self.events.put(("log", "Global mouse shortcuts active (XBUTTON1 / XBUTTON2)."))
+            mouse_callback = HOOKPROC(self._mouse_hook_callback)
+            keyboard_callback = HOOKPROC(self._keyboard_hook_callback)
+            self._hook_callback = mouse_callback
+            self._keyboard_hook_callback_ref = keyboard_callback
+            mouse_handle = user32.SetWindowsHookExW(WH_MOUSE_LL, mouse_callback, None, 0)
+            keyboard_handle = user32.SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_callback, None, 0)
+            if not mouse_handle:
+                self.events.put(("log", "Global mouse hook failed."))
+            if not keyboard_handle:
+                self.events.put(("log", "Global keyboard hook failed."))
+            if mouse_handle or keyboard_handle:
+                self.events.put(("log", "Global mouse + keyboard shortcuts active."))
             msg = ctypes.wintypes.MSG()
             while state["running"]:
                 result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -291,8 +376,11 @@ class App:
                     break
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
-            user32.UnhookWindowsHookEx(handle)
-        threading.Thread(target=hook_thread, daemon=True, name="ShadowPad-MouseHook").start()
+            if mouse_handle:
+                user32.UnhookWindowsHookEx(mouse_handle)
+            if keyboard_handle:
+                user32.UnhookWindowsHookEx(keyboard_handle)
+        threading.Thread(target=hook_thread, daemon=True, name="ShadowPad-InputHook").start()
 
     def _mouse_hook_callback(self, n_code, w_param, l_param):
         if n_code >= 0 and w_param == WM_XBUTTONDOWN:
@@ -304,6 +392,13 @@ class App:
                 self.events.put(("hotkey", "Mouse Button 5"))
         return user32.CallNextHookEx(None, n_code, w_param, l_param)
 
+    def _keyboard_hook_callback(self, n_code, w_param, l_param):
+        if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            data = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            name = self.key_name(int(data.vkCode), int(data.scanCode))
+            self.events.put(("keyboard", f"Key: {name}"))
+        return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
     def poll_events(self):
         try:
             while True:
@@ -312,6 +407,20 @@ class App:
                     self.log(value)
                 elif kind == "hotkey":
                     self.handle_hotkey(value)
+                elif kind == "keyboard":
+                    if self.recording_target:
+                        if value == "Key: ESC":
+                            self.log("Key recording cancelled.")
+                            self.recording_target = None
+                        else:
+                            target = self.recording_target
+                            variable = self.select_var if target == "select" else self.move_var
+                            variable.set(value)
+                            self.recording_target = None
+                            self.save_bindings()
+                            self.log(f"Recorded {value}.")
+                    elif value in (self.bindings.get("select"), self.bindings.get("move")):
+                        self.handle_hotkey(value)
         except queue.Empty:
             pass
         if state["running"]:
@@ -410,13 +519,13 @@ class App:
                 x2, y2 = event.x_root, event.y_root
                 left, top = min(x1, x2), min(y1, y2)
                 width, height = abs(x2-x1), abs(y2-y1)
-                if width >= 80 and height >= 60:
+                if width >= 8 and height >= 8:
                     state["rect"] = (int(left), int(top), int(width), int(height))
                     self.area.config(text=f"Selected: {width} × {height} px at ({left}, {top})")
                     self.log(f"New area selected: {width}x{height} at ({left},{top}).")
                     close_overlay()
                 else:
-                    self.log("Selection too small; minimum is 80x60 pixels.")
+                    self.log("Selection too small; minimum is 8x8 pixels.")
             elif drag.get("kind") == "move":
                 rect = state.get("rect")
                 if rect:
