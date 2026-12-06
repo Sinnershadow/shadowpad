@@ -448,11 +448,11 @@ class App:
             return
         if button == self.bindings.get("select"):
             self.log(f"{button} pressed: new-area selection mode.")
-            self.open_overlay("select", restore_main=False)
+            self.open_overlay("select")
         elif button == self.bindings.get("move"):
             if state.get("rect"):
                 self.log(f"{button} pressed: show/move previous area.")
-                self.open_overlay("move", restore_main=False)
+                self.open_overlay("move")
             else:
                 self.log("Move shortcut pressed, but no area exists yet. Use the new-area shortcut first.")
 
@@ -466,7 +466,7 @@ class App:
         self.area.config(text="No area selected")
         self.log("Writing area cleared.")
 
-    def open_overlay(self, mode, restore_main=True):
+    def open_overlay(self, mode):
         if self.overlay is not None:
             return
         if mode == "move" and not state.get("rect"):
@@ -501,12 +501,8 @@ class App:
                 overlay.destroy()
             except tk.TclError:
                 pass
-            # A global shortcut should not bring the main ShadowPad window
-            # back after the user deliberately minimized it. Button-driven
-            # overlay actions keep the previous restore behavior.
-            if restore_main:
-                self.root.deiconify()
-                self.root.lift()
+            self.root.deiconify()
+            self.root.lift()
 
         def left_down(event):
             if mode == "select":

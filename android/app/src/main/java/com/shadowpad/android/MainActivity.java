@@ -38,6 +38,20 @@ public class MainActivity extends Activity {
         panel.setPadding(28, 24, 28, 24);
         panel.setBackgroundColor(Color.rgb(16, 24, 39));
 
+        ImageView brandIcon = new ImageView(this);
+        brandIcon.setImageResource(com.shadowpad.android.R.drawable.shadowpad_brand);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(104, 104);
+        brandParams.gravity = Gravity.CENTER_HORIZONTAL;
+        brandParams.bottomMargin = 2;
+        brandIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        panel.addView(brandIcon, brandParams);
+
+        TextView credit = new TextView(this);
+        credit.setText("made by sinner_shadow");
+        credit.setTextColor(0xff22d3ee); credit.setTextSize(12);
+        credit.setGravity(Gravity.CENTER); credit.setPadding(0, 0, 0, 8);
+        panel.addView(credit);
+
         TextView title = new TextView(this);
         title.setText("SHADOWPAD"); title.setTextColor(Color.WHITE);
         title.setTextSize(26); title.setTypeface(null, 1); panel.addView(title);
