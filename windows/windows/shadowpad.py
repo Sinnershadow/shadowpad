@@ -21,7 +21,7 @@ from PIL import Image
 import tkinter as tk
 from tkinter import ttk
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 HOST, PORT = "0.0.0.0", 8765
 JPEG_QUALITY, STREAM_FPS = 92, 20
 MAX_FRAME_SIZE = (2560, 1600)
@@ -92,6 +92,31 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+
+
+def apply_pen_stroke(points, rect):
+    """Inject a complete touch batch with one SendInput call to reduce jitter."""
+    if not points:
+        return
+    left = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+    top = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+    width = max(1, user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1)
+    height = max(1, user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1)
+    events = []
+    for point in points:
+        if not isinstance(point, (list, tuple)) or len(point) < 2:
+            continue
+        x = round(rect[0] + max(0.0, min(1.0, float(point[0]))) * max(0, rect[2] - 1))
+        y = round(rect[1] + max(0.0, min(1.0, float(point[1]))) * max(0, rect[3] - 1))
+        nx = max(0, min(65535, round((x - left) * 65535 / width)))
+        ny = max(0, min(65535, round((y - top) * 65535 / height)))
+        flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+        events.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(nx, ny, 0, flags, 0, 0)))
+    if events:
+        array = (INPUT * len(events))(*events)
+        sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
+        if sent != len(events):
+            raise OSError(f"SendInput accepted {sent}/{len(events)} stroke points")
 
 def ipv4_interfaces():
     found = []
@@ -225,9 +250,7 @@ async def handler(ws):
             action = msg.get("action")
             try:
                 if action == "stroke":
-                    for point in msg.get("points", []):
-                        if isinstance(point, list) and len(point) >= 2:
-                            apply_pen_point("move", point[0], point[1], rect)
+                    apply_pen_stroke(msg.get("points", []), rect)
                 elif action in ("down", "move", "up"):
                     apply_pen_point(action, msg.get("x", 0), msg.get("y", 0), rect)
             except (ValueError, TypeError, OverflowError, OSError):
