@@ -1,551 +1,338 @@
-# ShadowPad
+# ShadowPad v1.0.1
 
-**Turn your Android tablet into a wireless drawing pad and screen annotation surface for Windows.**
+**Turn your Android tablet into a live screen surface and drawing input for your Windows PC.**
 
-<p align="center">
-  <strong>made by sinner_shadow</strong>
-</p>
+<p align="center"><b>made by sinner_shadow</b></p>
 
-ShadowPad is a Windows-to-Android screen interaction tool that lets you use an Android tablet as a touch and stylus input surface for a selected region of your Windows desktop.
+ShadowPad connects an Android tablet to a Windows computer. It streams a selected part of the Windows desktop to the tablet and sends touch or stylus movement back to Windows as mouse input. It is designed for annotating PDFs, writing on presentations, explaining lessons, and controlling a selected desktop area from a tablet.
 
-It captures a specific area of your PC screen, streams that area to your Android tablet, and sends your touch or stylus movements back to Windows as mouse input.
+This is the unified **v1.0.1** release. Android and Windows are two parts of the same ShadowPad release; they do not have separate product version numbers.
 
-Whether you want to annotate documents, write on presentations, explain something during an online class, or draw over content on your PC, ShadowPad provides a simple way to do it using a tablet.
+## Contents
 
----
-
-## Table of Contents
-
-- [How It Works](#how-it-works)
-- [Features](#features)
-- [Project Structure](#project-structure)
+- [What ShadowPad does](#what-shadowpad-does)
+- [What's new in v1.0.1](#whats-new-in-v101)
+- [How it works](#how-it-works)
 - [Requirements](#requirements)
-- [Installation](#installation)
-- [Connecting Android to Windows](#connecting-android-to-windows)
-- [Selecting a Screen Area](#selecting-a-screen-area)
-- [Keyboard and Mouse Shortcuts](#keyboard-and-mouse-shortcuts)
-- [Image Quality](#image-quality)
-- [Building from Source](#building-from-source)
-- [Network and Security](#network-and-security)
+- [Install and run](#install-and-run)
+- [Connect the tablet](#connect-the-tablet)
+- [Choose or change the zone from Android](#choose-or-change-the-zone-from-android)
+- [Multiple monitors](#multiple-monitors)
+- [Use the tablet as a pen surface](#use-the-tablet-as-a-pen-surface)
+- [Windows shortcuts](#windows-shortcuts)
+- [Build from source](#build-from-source)
+- [Network and security](#network-and-security)
 - [Troubleshooting](#troubleshooting)
-- [Limitations](#limitations)
-- [Versions](#versions)
+- [Known limitations](#known-limitations)
+- [Project layout](#project-layout)
 - [Credits](#credits)
 
----
+## What ShadowPad does
 
-## How It Works
+ShadowPad has two cooperating components:
 
-ShadowPad consists of two applications:
+### Windows companion
 
-### 1. ShadowPad Desktop (Windows)
+The Windows companion runs a small local WebSocket server. It:
 
-The Windows application acts as the main bridge between the PC and the Android tablet.
+- Captures the active writing zone from the desktop.
+- Streams captured frames to the Android tablet.
+- Provides a full virtual-desktop preview when the tablet opens the zone picker.
+- Receives the zone selected on Android and maps it to real Windows desktop coordinates.
+- Converts tablet touch and stylus movement into Windows mouse movement and left-button events.
+- Supports global keyboard and mouse shortcuts for the desktop selection overlay.
 
-It is responsible for:
+### Android app
 
-- Capturing the selected screen region.
-- Streaming screen frames to the Android application.
-- Receiving touch and stylus coordinates.
-- Translating tablet input into Windows mouse events.
-- Managing the selected screen region.
-- Listening for global keyboard and mouse shortcuts.
-- Providing a pairing PIN for secure connection.
+The Android app is the tablet-side display and input surface. It:
 
-### 2. ShadowPad Android
+- Connects to the Windows companion using the PC address and pairing PIN.
+- Displays the live captured zone.
+- Sends touch and stylus coordinates to Windows.
+- Provides an on-screen **ZONE** control to change the selected desktop area without returning to the PC.
+- Displays the entire virtual desktop in zone-selection mode, including connected monitors.
 
-The Android application connects to the Windows bridge over a local network.
+## What's new in v1.0.1
 
-It provides:
+- **Quick Zone:** enable the setting and tap the active pad five times quickly to open Zone Changer.
+- **Full desktop preview:** the tablet can request a preview of the entire Windows virtual desktop.
+- **Move and resize:** drag inside the cyan rectangle to move it; drag its lower-right handle to resize it. Drag outside the rectangle to draw a fresh zone.
+- **Release to apply:** release your finger after moving or resizing the zone to apply it automatically. Cancel remains available to discard the change.
+- **Multi-monitor selection:** the picker uses the Windows virtual desktop bounds, so monitors arranged to the left, right, above, or below the primary display can be included in the selection.
+- **Unified release numbering:** both components are distributed as ShadowPad v1.0.1.
+- Existing continuous pen input, high-quality capture, pairing PIN, and configurable desktop shortcuts are retained.
 
-- A live view of the selected Windows screen region.
-- A touch and stylus input surface.
-- Real-time transmission of drawing coordinates.
-- Automatic display updates when new screen frames arrive.
-
-### Communication Flow
-
-```text
-       WINDOWS PC
-  ┌───────────────────────┐
-  │   ShadowPad Desktop   │
-  │                       │
-  │  Screen Capture       │
-  │  Input Processing     │
-  │  WebSocket Server     │
-  └───────────┬───────────┘
-              │
-              │ WebSocket
-              │ Port 8765
-              │
-       Wi-Fi / USB
-              │
-  ┌───────────▼───────────┐
-  │   ShadowPad Android  │
-  │                       │
-  │  Live Screen View     │
-  │  Touch / Stylus Input │
-  └───────────────────────┘
-```
-
-The Windows application streams image frames to Android, while Android sends normalized input coordinates back to Windows.
-
----
-
-## Features
-
-### Screen Capture
-
-- Select a custom rectangular region of your Windows desktop.
-- Move an existing selection without creating a new one.
-- Clear the current selection.
-- Capture small screen regions.
-- Stream updated frames to the Android device.
-
-### Tablet Input
-
-- Touch input support.
-- Stylus input through Android touch events.
-- Continuous drawing and movement.
-- Mouse button down and up simulation.
-- Coordinate mapping between the tablet display and selected Windows region.
-
-### Global Shortcuts
-
-ShadowPad supports configurable global shortcuts for two main actions:
-
-- Select a new screen region.
-- Show or move the existing screen region.
-
-Supported shortcut types:
-
-- Keyboard keys.
-- Mouse Button 4.
-- Mouse Button 5.
-
-### Connection
-
-- Six-digit pairing PIN.
-- WebSocket communication.
-- Wi-Fi connection.
-- USB tethering connection.
-- Automatic discovery of available PC network addresses in the Windows interface.
-
-### Branding
-
-- Custom ShadowPad application icon.
-- Custom Windows application icon.
-- `made by sinner_shadow` credit.
-
----
-
-## Project Structure
-
-The Android and Windows source packages are distributed separately.
-
-### Android Source
+## How it works
 
 ```text
-ShadowPad-Android/
-│
-├── .github/
-│   └── workflows/
-│       └── android-apk.yml
-│
-├── android/
-│   ├── app/
-│   │   ├── src/main/
-│   │   │   ├── java/
-│   │   │   ├── res/
-│   │   │   └── AndroidManifest.xml
-│   │   │
-│   │   └── build.gradle
-│   │
-│   ├── build.gradle
-│   ├── gradle.properties
-│   └── settings.gradle
-│
-└── README.md
+┌───────────────────────────────┐
+│        Windows PC             │
+│                               │
+│  Screen capture / virtual     │
+│  desktop / input translation  │
+│  WebSocket server :8765       │
+└──────────────┬────────────────┘
+               │ Wi-Fi or USB tethering
+               │ WebSocket
+┌──────────────▼────────────────┐
+│        Android tablet         │
+│                               │
+│  Live zone preview            │
+│  Zone picker                  │
+│  Touch / stylus input         │
+└───────────────────────────────┘
 ```
 
-### Windows Source
-
-```text
-ShadowPad-Windows/
-│
-├── assets/
-│   ├── shadowpad.ico
-│   ├── shadowpad_icon.png
-│   └── shadowpad_ui_icon.png
-│
-├── windows/
-│   └── shadowpad.py
-│
-├── requirements.txt
-├── Run-ShadowPad.bat
-├── Build-Windows-EXE.bat
-└── README-WINDOWS.md
-```
-
----
+The Windows side sends image frames to Android. Android sends normalized pen coordinates back. The Windows companion maps those coordinates into the currently selected desktop rectangle.
 
 ## Requirements
 
-### Windows
+### Windows PC
 
 - Windows 10 or Windows 11.
-- Python 3.10 or newer.
-- Network connection between the PC and Android device.
-- Windows Firewall permission for ShadowPad's network communication.
+- Python 3.10 or newer for running from source.
+- A supported network connection to the tablet.
+- Windows Firewall permission for the local ShadowPad server.
 
-### Android
+### Android tablet
 
 - Android 8.0 (API 26) or newer.
 - Touchscreen.
-- Stylus support is recommended for writing and drawing.
+- A stylus is recommended for handwriting and annotation. Basic touch input is also supported.
 
 ### Network
 
-Both devices must be able to communicate with each other.
+The devices must be able to reach each other over the same local network, or through Android USB tethering. ShadowPad does not require an internet connection for normal local use.
 
-Supported connection methods:
+## Install and run
 
-- Same Wi-Fi network.
-- Android USB tethering.
+### Windows
 
----
+1. Download and extract the ShadowPad v1.0.1 source package.
+2. Open the `windows` folder.
+3. Run `Run-ShadowPad.bat`.
+4. On first run, the script installs the Python dependencies listed in `requirements.txt`.
+5. Keep the Windows companion running while using the Android app.
 
-## Installation
-
-### Windows Installation
-
-1. Download the latest Windows source package.
-2. Extract the ZIP file.
-3. Open the extracted folder.
-4. Run:
+To run manually from the `windows` folder:
 
 ```bat
-Run-ShadowPad.bat
-```
-
-The launcher installs the required Python packages and starts ShadowPad Desktop.
-
-Alternatively, install the dependencies manually:
-
-```bash
 py -3 -m pip install -r requirements.txt
+py -3 windows\shadowpad.py
 ```
 
-Then start the application:
+### Android
 
-```bash
-py -3 windows/shadowpad.py
+The source project is in the `android` folder.
+
+To install from source:
+
+1. Open the `android` folder in Android Studio.
+2. Let Gradle sync the project.
+3. Build the `app` debug APK.
+4. Install the generated APK on the tablet.
+
+The included GitHub Actions workflow can also build the debug APK and publish it as a workflow artifact.
+
+## Connect the tablet
+
+1. Start the Windows companion.
+2. Find the PC's reachable IPv4 address in the Windows app.
+3. Note the six-digit pairing PIN shown by the Windows app.
+4. Open ShadowPad on Android.
+5. Enter the PC IP address and PIN, then tap **CONNECT**.
+6. Once connected, the tablet displays the current writing zone. If no zone has been chosen yet, use **ZONE** to choose one.
+
+The default WebSocket endpoint is:
+
+```text
+ws://<PC-IP-ADDRESS>:8765
 ```
 
-### Android Installation
+## Choose or change the zone from Android
 
-You can build the Android application using Android Studio.
+The connected screen has a small **ZONE** button and a gear button for **ZONE SETTINGS**.
 
-1. Download and extract the Android source package.
-2. Open the project in Android Studio.
-3. Allow Gradle to synchronize.
-4. Build the APK.
-5. Install the generated APK on your tablet.
+1. Open **ZONE SETTINGS** and enable **Quick Zone**.
+2. Return to the live writing surface and tap the screen five times quickly.
+3. ShadowPad requests a full virtual-desktop preview from the Windows companion.
+4. A cyan rectangle marks the active zone. Drag inside it to move it, drag the lower-right handle to resize it, or drag outside it to draw a new rectangle.
+5. Release your finger to apply the zone automatically. You can also use **APPLY NOW** or **CANCEL**.
+
+The selected rectangle is converted from preview coordinates into real Windows desktop coordinates. The tablet then returns to the normal live writing view. The five-tap gesture is recognized without sending those five taps as mouse clicks. Ordinary stationary taps are briefly buffered while ShadowPad checks whether they are part of the gesture; continuous strokes begin as soon as the pointer moves.
+
+### ALIGNMENT setting
+
+In **ZONE SETTINGS**, enable **ALIGNMENT** to keep the vertical center of the next zone aligned with the previous zone's horizontal line. This preference and the last applied alignment reference are saved on the tablet.
+
+## Multiple monitors
+
+ShadowPad v1.0.1 uses the Windows **virtual desktop** bounds for Android zone selection. This is the combined coordinate space containing all connected displays, rather than only the primary monitor.
+
+Examples of supported layouts include:
+
+- A second monitor positioned to the right or left.
+- A monitor positioned above or below the primary display.
+- A selection that spans across the boundary between two adjacent displays.
+
+The virtual desktop can contain empty gaps when monitors are arranged with space between them. Those gaps are part of the desktop coordinate space and may appear black or empty in the preview. The selected area should ideally cover visible desktop content.
+
+The capture area is limited to the virtual desktop reported by Windows. Display scaling, unusual mixed-DPI layouts, display rotation, or hot-plugging monitors while ShadowPad is running may affect coordinate mapping; reconnect or restart the Windows companion after changing the monitor layout if the preview does not match the desktop.
+
+## Use the tablet as a pen surface
+
+Once a zone is selected:
+
+- The selected Windows area is fitted inside the tablet display while preserving its aspect ratio.
+- Touch or stylus movement is mapped proportionally to the selected Windows rectangle.
+- Pressing the tablet surface sends a mouse-button-down event.
+- Moving while pressed sends continuous movement.
+- Releasing sends mouse-button-up.
+
+For best results, keep the target Windows application visible inside the selected zone. PDF annotation and presentation tools that accept ordinary mouse input are the intended use cases.
+
+## Windows shortcuts
+
+The Windows companion also supports global shortcuts for opening its desktop selection overlay.
+
+Default assignments:
+
+| Action | Default |
+|---|---|
+| Select a new desktop area | Mouse Button 5 |
+| Show / move the previous area | Mouse Button 4 |
+
+You can record a keyboard key from the Windows app using **Record key**, then save the shortcut configuration. Press `ESC` while recording to cancel.
+
+The Android **ZONE** picker is independent of these Windows shortcuts and is the recommended way to change the zone while using the tablet.
+
+## Build from source
+
+### Android APK
 
 The Android project uses:
 
 - Android Gradle Plugin 8.7.3.
+- Gradle 8.9 in the included GitHub Actions workflow.
+- JDK 17.
 - Compile SDK 35.
 - Minimum SDK 26.
 - Java-WebSocket 1.5.7.
 
----
+Build locally from the `android` directory:
 
-## Connecting Android to Windows
+```bash
+gradle --no-daemon assembleDebug
+```
 
-### Step 1 — Start ShadowPad Desktop
+The APK is generated at:
 
-Run the Windows application.
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
 
-The main interface displays:
+### Windows executable
 
-- Available PC network addresses.
-- WebSocket server port.
-- Six-digit pairing PIN.
-- Shortcut configuration.
-- Screen-area controls.
-- Connection and application logs.
-
-### Step 2 — Open ShadowPad Android
-
-Launch ShadowPad on your tablet.
-
-### Step 3 — Enter Connection Details
-
-Enter:
-
-- The Windows PC's IP address.
-- The six-digit pairing PIN displayed by ShadowPad Desktop.
-
-The connection address uses port `8765`.
-
-### Step 4 — Connect
-
-Press **CONNECT**.
-
-If the connection succeeds, the selected Windows screen region will be displayed on the tablet.
-
----
-
-## Selecting a Screen Area
-
-ShadowPad allows you to choose exactly which part of your Windows desktop is streamed to Android.
-
-### Select a New Area
-
-1. Open ShadowPad Desktop.
-2. Press **Select new writing area**.
-3. Drag across the screen to create a rectangular selection.
-4. Release the mouse button to confirm.
-
-The selected region becomes the tablet's active display and input area.
-
-### Move an Existing Area
-
-1. Press **Show / move current area**.
-2. The previous selection appears again.
-3. Drag it to the desired position.
-4. Confirm the new position.
-
-### Clear the Area
-
-Use **Clear current area** to remove the active selection.
-
-You must select a new region before using the tablet as an input surface again.
-
----
-
-## Keyboard and Mouse Shortcuts
-
-ShadowPad supports global shortcuts, allowing you to control screen selection without opening the main application window.
-
-### Default Shortcuts
-
-| Action | Default Shortcut |
-|---|---|
-| Select a new area | Mouse Button 5 |
-| Show / move previous area | Mouse Button 4 |
-
-### Assign a Keyboard Shortcut
-
-1. Open ShadowPad Desktop.
-2. Find the **Global Shortcuts** section.
-3. Press **Record key** beside the desired action.
-4. Press the keyboard key you want to assign.
-5. Press **Save**.
-
-Press `ESC` to cancel shortcut recording.
-
-### Shortcut Behavior
-
-- New-area shortcuts open the selection overlay.
-- Move-area shortcuts reopen the previous selection.
-- The main ShadowPad window remains minimized when shortcuts are used while it is minimized.
-- The two actions should use different shortcuts.
-
----
-
-## Image Quality
-
-ShadowPad uses different image formats depending on the selected screen region.
-
-### Small Screen Regions
-
-Small captures use PNG encoding to preserve fine details, text edges, and drawing lines.
-
-### Larger Screen Regions
-
-Larger captures use JPEG encoding with:
-
-- Quality: 92.
-- 4:4:4 chroma subsampling.
-- Maximum frame dimensions: 2560 × 1600.
-
-The capture pipeline preserves native pixel detail for small regions instead of unnecessarily reducing their resolution.
-
-**Important:** Selecting a physically small region does not create additional screen detail. If text is too small to read, select a larger region.
-
----
-
-## Building from Source
-
-### Build Windows Executable
-
-Install Python 3.10+ first.
-
-Run:
+From the `windows` directory, run:
 
 ```bat
 Build-Windows-EXE.bat
 ```
 
-The build script installs the required dependencies and PyInstaller, then creates:
+This installs PyInstaller and creates a standalone Windows executable in `windows/dist/`.
 
-```text
-dist/
-└── ShadowPad-Desktop.exe
-```
-
-The generated executable includes the ShadowPad application icon.
-
-### Build Android APK
-
-Open the Android project in Android Studio and build the application.
-
-You can also use the included GitHub Actions workflow to automate APK builds.
-
----
-
-## Network and Security
-
-ShadowPad uses a WebSocket server running on the Windows PC.
+## Network and security
 
 | Setting | Value |
 |---|---|
 | Protocol | WebSocket |
-| Port | 8765 |
-| Host | 0.0.0.0 |
-| Authentication | Six-digit pairing PIN |
+| Port | TCP 8765 |
+| Bind address | `0.0.0.0` |
+| Pairing | Six-digit PIN |
 
-The Android application connects using:
+The Windows server listens on available network interfaces so the tablet can connect over Wi-Fi or USB tethering. Allow the application through Windows Firewall only on networks you trust.
 
-```text
-ws://PC_IP_ADDRESS:8765
-```
-
-The Windows application generates a random six-digit PIN when it starts.
-
-### Firewall
-
-If Android cannot connect:
-
-1. Check that both devices are on the same network.
-2. Allow ShadowPad or Python through Windows Firewall on the appropriate private network.
-3. Verify that the displayed IP address belongs to the network interface being used.
-4. Confirm that the PIN is correct.
-
-**Security note:** The current connection uses `ws://` rather than encrypted `wss://`. The PIN is a basic pairing mechanism, not a replacement for encrypted transport. Use ShadowPad on a trusted local network and avoid exposing port 8765 directly to the internet.
-
----
+**Security note:** v1.0.1 uses `ws://` without transport encryption. The six-digit PIN is a basic pairing check, not strong authentication or encryption. Use ShadowPad on a trusted private network. Do not expose port 8765 directly to the public internet or forward it from your router.
 
 ## Troubleshooting
 
-### Android Cannot Connect
+### Android cannot connect
 
-Check:
+- Confirm that the PC and tablet can communicate on the selected network.
+- Verify the PC IP address and six-digit PIN.
+- Allow Python or the built executable through Windows Firewall on the appropriate private network.
+- Confirm that the Windows companion is still running and listening on port 8765.
+- For USB tethering, enable tethering on Android and use the IP address assigned to the PC's USB network adapter.
 
-- The PC and tablet can communicate over the selected network.
-- The IP address is correct.
-- The pairing PIN is correct.
-- Windows Firewall allows the connection.
-- ShadowPad Desktop is still running.
+### The ZONE button does not show a desktop preview
 
-### Screen Is Not Updating
+- Confirm that the WebSocket connection is still active.
+- Check the Windows companion console or debug log for capture errors.
+- Make sure Windows is not in a locked or secure-desktop state.
+- If monitors were connected or rearranged after starting ShadowPad, restart the Windows companion and reconnect.
 
-Check:
+### The selected zone does not line up with the monitors
 
-- A screen region has been selected.
-- The Windows bridge is running.
-- The Android connection is still active.
+- Check Windows Display Settings and confirm the monitor arrangement.
+- Avoid changing display scaling or resolution while ShadowPad is running.
+- Restart the Windows companion after changing monitor arrangement, scaling, or rotation.
 
-Try disconnecting and reconnecting.
+### Pen input does not reach the target application
 
-### Pen or Touch Input Does Not Work
+- Confirm that a zone is selected and the tablet is connected.
+- Keep the target application visible within the selected zone.
+- If the target application runs as Administrator, run ShadowPad at the same privilege level.
+- Some applications require native Windows Ink or pressure-aware pen input; those features are not provided by the current mouse-input bridge.
 
-Check:
+### Mouse or keyboard hook errors
 
-- The tablet is connected.
-- A valid screen region is selected.
-- ShadowPad Desktop is running.
-- The target application is not running with higher privileges than ShadowPad.
+Close ShadowPad and restart the latest v1.0.1 build. If the Windows input stops responding, terminate the ShadowPad/Python process from Task Manager before trying again. Do not keep using a build that interferes with normal input.
 
-If the target application runs as Administrator, run ShadowPad at the same privilege level.
+## Known limitations
 
-### Keyboard Shortcuts Do Not Work
-
-Check:
-
-- A shortcut has been recorded.
-- The shortcut configuration has been saved.
-- The two shortcut actions do not use the same key.
-- ShadowPad Desktop is still running.
-
-### Mouse or Keyboard Hook Errors
-
-If a global hook error occurs:
-
-1. Close ShadowPad Desktop.
-2. Check Task Manager for remaining ShadowPad or Python processes.
-3. Start the latest version.
-4. Do not continue using a build that interferes with normal mouse or keyboard operation.
-
----
-
-## Limitations
-
-ShadowPad is designed as a lightweight screen capture and mouse-input bridge.
-
-Current limitations include:
-
-- It simulates mouse input rather than providing native Windows Ink integration.
-- Native pen pressure support is not implemented.
-- Tilt and advanced stylus-specific features are not implemented.
-- Image quality and latency depend on the network and PC performance.
-- Very small selected regions cannot provide detail beyond their original screen pixels.
+- Pen pressure, tilt, and native Windows Ink integration are not implemented; tablet input is translated into mouse events.
 - The current WebSocket transport is not encrypted.
+- Streaming latency and image quality depend on the PC, selected area, and network.
+- Very small zones cannot show more detail than the original desktop pixels contain.
+- The multi-monitor picker uses the Windows virtual desktop rectangle. Large gaps between displays can appear as empty space.
+- Changing monitor arrangement, scaling, rotation, or resolution while connected may require restarting the Windows companion and reconnecting.
 
----
+## Project layout
 
-## Versions
-
-| Component | Current Release |
-|---|---|
-| Android | 0.2.7 |
-| Windows | 0.2.7 |
-
-### Android 
-
-- Custom application icon.
-- Updated launcher resources.
-- `made by sinner_shadow` branding.
-- Existing WebSocket connection and input protocol retained.
-
-### Windows 
-
-- Custom application and executable icons.
-- Updated branding.
-- Global keyboard and mouse shortcut support.
-- Screen-area selection and repositioning.
-- Improved capture quality.
-- 64-bit Windows hook pointer fixes.
-- Keeps the main window minimized after shortcut-based area selection.
-
----
+```text
+ShadowPad-v1.0.1/
+├── .github/
+│   └── workflows/
+│       └── android-apk.yml
+├── android/
+│   ├── app/
+│   ├── build.gradle
+│   ├── gradle.properties
+│   └── settings.gradle
+├── windows/
+│   ├── assets/
+│   ├── windows/
+│   │   └── shadowpad.py
+│   ├── requirements.txt
+│   ├── Run-ShadowPad.bat
+│   └── Build-Windows-EXE.bat
+├── README.md
+└── VERSION
+```
 
 ## Credits
 
-**ShadowPad**
+**ShadowPad v1.0.1**  
+Made by **sinner_shadow**.
 
-Created by **sinner_shadow**.
+Your tablet. Your screen. Your workspace.
 
-Thanks for using ShadowPad!
 
-If you find a bug or have an idea for an improvement, feel free to open an issue or contribute to the project.
+## v1.0.1 Release Notes
 
----
-
-<p align="center">
-  <strong>ShadowPad — Your tablet. Your screen. Your workspace.</strong>
-  <br>
-  made by sinner_shadow
-</p>
+- Added Android Quick Zone settings with an optional five-tap gesture to enter Zone Changer.
+- Added drag-to-move, drag-to-resize, and draw-new-zone gestures.
+- Added automatic zone apply when the finger is released, with Apply Now and Cancel controls.
+- Added optional ALIGNMENT to keep the new zone on the previous zone's horizontal line.
+- Saved Quick Zone, ALIGNMENT, and the previous zone alignment reference on Android.
+- Kept the Windows companion and Android app on the same unified version number: **1.0.1**.
