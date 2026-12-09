@@ -1,3 +1,4 @@
+# ShadowPad Windows 0.3.5 — Hook pointer and overflow fix
 
 ## What's fixed
 - Fixed 64-bit Windows low-level hook pointer declarations that caused `OverflowError` in `CallNextHookEx` (previously lines 393/400) and could interfere with mouse movement.
