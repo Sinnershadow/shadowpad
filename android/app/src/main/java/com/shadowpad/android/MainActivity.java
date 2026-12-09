@@ -23,11 +23,8 @@ public class MainActivity extends Activity {
     private TextView status;
     private PadView pad;
     private FrameLayout padRoot;
-    private Button zoneButton, applyButton, cancelButton, settingsButton;
-    private boolean alignmentEnabled = false;
+    private Button zoneButton, applyButton, cancelButton;
     private final ExecutorService inputSender = Executors.newSingleThreadExecutor();
-    private float previousCenterY = 0.5f;
-    private boolean hasPreviousZone = false;
     private WebSocketClient socket;
     private int desktopLeft, desktopTop, desktopWidth, desktopHeight;
 
@@ -40,7 +37,6 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        loadZoneSettings();
         showConnect(null);
     }
 
@@ -134,36 +130,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) { status.setText("The entered address is invalid."); }
     }
 
-    private void loadZoneSettings() {
-        android.content.SharedPreferences p = getSharedPreferences("shadowpad_zone", MODE_PRIVATE);
-        alignmentEnabled = p.getBoolean("alignment", false);
-        hasPreviousZone = p.getBoolean("has_previous", false);
-        previousCenterY = p.getFloat("previous_center_y", 0.5f);
-    }
-
-    private void saveZoneSettings() {
-        getSharedPreferences("shadowpad_zone", MODE_PRIVATE).edit()
-                .putBoolean("alignment", alignmentEnabled)
-                .putBoolean("has_previous", hasPreviousZone)
-                .putFloat("previous_center_y", previousCenterY).apply();
-    }
-
-    private void showZoneSettings() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), dp(4));
-        CheckBox align = new CheckBox(this);
-        align.setText("Align with previous region");
-        align.setTextColor(0xff101827); align.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff22d3ee));
-        align.setChecked(alignmentEnabled); content.addView(align);
-        TextView alignHint = new TextView(this);
-        alignHint.setText("The new region will keep the same vertical center as the previous region.");
-        alignHint.setTextColor(0xff64748b); alignHint.setTextSize(12); alignHint.setPadding(dp(34), 0, 0, 0); content.addView(alignHint);
-        new AlertDialog.Builder(this).setTitle("Region Settings")
-                .setView(content).setNegativeButton("Cancel", (d, w) -> {})
-                .setPositiveButton("Save", (d, w) -> { alignmentEnabled = align.isChecked(); saveZoneSettings(); })
-                .show();
-    }
     private GradientDrawable buttonBackground(int color) {
         GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(18f); return d;
     }
@@ -185,16 +151,12 @@ public class MainActivity extends Activity {
         toolbar.setPadding(dp(8), dp(4), dp(8), dp(4));
         toolbar.setBackgroundColor(0xff101827);
         zoneButton = makeOverlayButton("Region", 0xff0e7490);
-        settingsButton = makeOverlayButton("Settings", 0xff334155);
         applyButton = makeOverlayButton("Apply", 0xff0891b2);
         cancelButton = makeOverlayButton("Cancel", 0xff334155);
         toolbar.addView(zoneButton, new LinearLayout.LayoutParams(0, dp(44), 1));
-        toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        toolbar.addView(settingsButton, new LinearLayout.LayoutParams(0, dp(44), 1));
         toolbar.addView(applyButton, new LinearLayout.LayoutParams(0, dp(44), 1));
         toolbar.addView(cancelButton, new LinearLayout.LayoutParams(0, dp(44), 1));
         zoneButton.setOnClickListener(v -> beginZoneSelection());
-        settingsButton.setOnClickListener(v -> showZoneSettings());
         applyButton.setOnClickListener(v -> applyZone());
         cancelButton.setOnClickListener(v -> cancelZoneSelection());
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(54)));
@@ -209,7 +171,6 @@ public class MainActivity extends Activity {
     private void updateZoneControls(boolean selecting) {
         if (zoneButton == null) return;
         zoneButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
-        if (settingsButton != null) settingsButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (applyButton != null) applyButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
         if (cancelButton != null) cancelButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
     }
@@ -226,12 +187,6 @@ public class MainActivity extends Activity {
     private void applyZone() {
         if (pad == null || desktopWidth <= 0 || desktopHeight <= 0) return;
         float[] r = pad.getSelection();
-        if (alignmentEnabled && hasPreviousZone) {
-            float hNorm = r[3] - r[1];
-            float alignedTop = previousCenterY - hNorm / 2f;
-            alignedTop = Math.max(0f, Math.min(1f - hNorm, alignedTop));
-            r[1] = alignedTop; r[3] = alignedTop + hNorm;
-        }
         int x = desktopLeft + Math.round(r[0] * desktopWidth);
         int y = desktopTop + Math.round(r[1] * desktopHeight);
         int w = Math.max(8, Math.round((r[2] - r[0]) * desktopWidth));
@@ -243,7 +198,6 @@ public class MainActivity extends Activity {
             JSONObject packet = new JSONObject(); packet.put("type", "set_region");
             packet.put("x", x); packet.put("y", y); packet.put("width", w); packet.put("height", h);
             sendCommand(packet);
-            previousCenterY = (r[1] + r[3]) / 2f; hasPreviousZone = true; saveZoneSettings();
             pad.setSelecting(false); updateZoneControls(false);
         } catch (Exception ignored) { }
     }
@@ -301,24 +255,10 @@ public class MainActivity extends Activity {
         private float normX(float x){return clamp((x-drawLeft)/Math.max(1,drawWidth),0,1);}
         private float normY(float y){return clamp((y-drawTop)/Math.max(1,drawHeight),0,1);}
         float[] getSelection(){return new float[]{sx,sy,ex,ey};}
-        private float strokeStartX, strokeStartY;
-        private boolean penStarted;
-        private float strokeGainBase = 2.35f;
-        private float microGain(float radiusDp) {
-            float t = Math.max(0f, Math.min(1f, radiusDp / 150f));
-            float eased = t * t * (3f - 2f * t);
-            return strokeGainBase - (strokeGainBase - 1f) * eased;
-        }
         private float[] mapInk(float x, float y) {
-            float density = getResources().getDisplayMetrics().density;
-            float dx = x - strokeStartX, dy = y - strokeStartY;
-            float radiusDp = (float)Math.hypot(dx, dy) / Math.max(0.5f, density);
-            float gain = microGain(radiusDp);
-            float mappedX = strokeStartX + dx * gain;
-            float mappedY = strokeStartY + dy * gain;
-            float nx = (mappedX - drawLeft) / Math.max(1f, drawWidth);
-            float ny = (mappedY - drawTop) / Math.max(1f, drawHeight);
-            return new float[]{Math.max(0f, Math.min(1f, nx)), Math.max(0f, Math.min(1f, ny))};
+            // Raw 1:1 touch/stylus mapping. No gain, smoothing, filtering, cleanup,
+            // prediction, or handwriting conversion is applied.
+            return new float[]{normX(x), normY(y)};
         }
         private void sendPacket(JSONObject packet) {
             final String payload = packet.toString();
@@ -385,8 +325,7 @@ public class MainActivity extends Activity {
             switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
                     if (x < drawLeft || y < drawTop || x > drawLeft + drawWidth || y > drawTop + drawHeight) return true;
-                    strokeStartX=x; strokeStartY=y; penStarted=true; drawing=true;
-                    strokeGainBase = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ? 1.65f : 2.35f;
+                    penStarted=true; drawing=true;
                     sendPoint("down",x,y);
                     return true;
                 case MotionEvent.ACTION_MOVE:
