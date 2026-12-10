@@ -21,14 +21,14 @@ from PIL import Image
 import tkinter as tk
 from tkinter import ttk
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "2.0.0"
 HOST, PORT = "0.0.0.0", 8765
-JPEG_QUALITY, STREAM_FPS = 92, 20
-MAX_FRAME_SIZE = (2560, 1600)
+JPEG_QUALITY, STREAM_FPS = 84, 24
+MAX_FRAME_SIZE = (1920, 1200)
 PIN = f"{secrets.randbelow(1_000_000):06d}"
 clients = set()
 selection_clients = set()
-state = {"rect": None, "drawing": False, "running": True}
+state = {"rect": None, "drawing": False, "running": True, "quick_work": False, "quick_idle": 3, "last_pen": 0.0}
 CONFIG_PATH = Path(__file__).with_name("shadowpad-settings.json")
 
 user32 = ctypes.windll.user32
@@ -92,31 +92,6 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
-
-
-def apply_pen_stroke(points, rect):
-    """Inject a complete touch batch with one SendInput call to reduce jitter."""
-    if not points:
-        return
-    left = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
-    top = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
-    width = max(1, user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1)
-    height = max(1, user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1)
-    events = []
-    for point in points:
-        if not isinstance(point, (list, tuple)) or len(point) < 2:
-            continue
-        x = round(rect[0] + max(0.0, min(1.0, float(point[0]))) * max(0, rect[2] - 1))
-        y = round(rect[1] + max(0.0, min(1.0, float(point[1]))) * max(0, rect[3] - 1))
-        nx = max(0, min(65535, round((x - left) * 65535 / width)))
-        ny = max(0, min(65535, round((y - top) * 65535 / height)))
-        flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
-        events.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(nx, ny, 0, flags, 0, 0)))
-    if events:
-        array = (INPUT * len(events))(*events)
-        sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
-        if sent != len(events):
-            raise OSError(f"SendInput accepted {sent}/{len(events)} stroke points")
 
 def ipv4_interfaces():
     found = []
@@ -183,14 +158,19 @@ def apply_pen_point(action, nx, ny, rect):
     x = round(rect[0] + max(0.0, min(1.0, float(nx))) * max(0, rect[2] - 1))
     y = round(rect[1] + max(0.0, min(1.0, float(ny))) * max(0, rect[3] - 1))
     if action == "down":
-        mouse_event(0, x, y)
+        # Send cursor positioning and button-down in one SendInput batch.
+        # Splitting these into two calls can create a one-frame jump in apps
+        # that sample the pointer between the calls (notably PDF annotators).
         mouse_event(MOUSEEVENTF_LEFTDOWN, x, y)
         state["drawing"] = True
+        state["last_pen"] = time.monotonic()
     elif action == "move":
         mouse_event(0, x, y)
+        state["last_pen"] = time.monotonic()
     elif action == "up":
         mouse_event(MOUSEEVENTF_LEFTUP, x, y)
         state["drawing"] = False
+        state["last_pen"] = time.monotonic()
 
 
 async def handler(ws):
@@ -214,6 +194,33 @@ async def handler(ws):
                     return
                 continue
 
+            if kind == "quick_work_config":
+                state["quick_work"] = bool(msg.get("enabled", False))
+                try:
+                    state["quick_idle"] = max(1, min(30, int(msg.get("idle_seconds", 3))))
+                except (TypeError, ValueError):
+                    state["quick_idle"] = 3
+                state["rect"] = None if state["quick_work"] else state.get("rect")
+                await ws.send(json.dumps({"type": "quick_zone_state", "active": False}))
+                continue
+            if kind == "quick_touch" and state.get("quick_work"):
+                bounds = desktop_bounds()
+                try:
+                    nx = max(0.0, min(1.0, float(msg.get("x", 0.5))))
+                    ny = max(0.0, min(1.0, float(msg.get("y", 0.5))))
+                    left, top, dw, dh = bounds
+                    rw, rh = max(240, round(dw * 0.42)), max(180, round(dh * 0.42))
+                    rw, rh = min(rw, dw), min(rh, dh)
+                    cx, cy = left + round(nx * dw), top + round(ny * dh)
+                    x = max(left, min(cx - rw // 2, left + dw - rw))
+                    y = max(top, min(cy - rh // 2, top + dh - rh))
+                    state["rect"] = (x, y, rw, rh)
+                    state["last_pen"] = time.monotonic()
+                    await ws.send(json.dumps({"type": "quick_zone_state", "active": True}))
+                except (TypeError, ValueError, OverflowError):
+                    await ws.send(json.dumps({"type": "error", "message": "Could not create Quick Work zone."}))
+                continue
+
             if kind == "select_mode":
                 bounds = desktop_bounds()
                 selection_clients.add(ws)
@@ -235,6 +242,7 @@ async def handler(ws):
                     width = max(8, min(width, left + desktop_w - x))
                     height = max(8, min(height, top + desktop_h - y))
                     state["rect"] = (x, y, width, height)
+                    state["last_pen"] = time.monotonic()
                     selection_clients.discard(ws)
                     await ws.send(json.dumps({"type": "region_set", "rect": state["rect"]}))
                     print(f"Android selected area: {width}x{height} at ({x},{y})")
@@ -250,7 +258,9 @@ async def handler(ws):
             action = msg.get("action")
             try:
                 if action == "stroke":
-                    apply_pen_stroke(msg.get("points", []), rect)
+                    for point in msg.get("points", []):
+                        if isinstance(point, list) and len(point) >= 2:
+                            apply_pen_point("move", point[0], point[1], rect)
                 elif action in ("down", "move", "up"):
                     apply_pen_point(action, msg.get("x", 0), msg.get("y", 0), rect)
             except (ValueError, TypeError, OverflowError, OSError):
@@ -269,12 +279,22 @@ async def stream_loop():
     next_frame = time.perf_counter()
     while state["running"]:
         active = tuple(clients)
+        if state.get("quick_work") and state.get("rect") and not state.get("drawing"):
+            if time.monotonic() - float(state.get("last_pen", 0.0)) >= float(state.get("quick_idle", 3)):
+                state["rect"] = None
+                for client in active:
+                    try:
+                        await client.send(json.dumps({"type": "quick_zone_state", "active": False}))
+                    except Exception:
+                        pass
         preview_targets = tuple(client for client in active if client in selection_clients)
         pad_targets = tuple(client for client in active if client not in selection_clients)
-        if preview_targets:
+        quick_overview_targets = tuple(client for client in pad_targets if state.get("quick_work") and not state.get("rect"))
+        if preview_targets or quick_overview_targets:
             try:
                 frame = await asyncio.to_thread(capture_desktop_preview)
-                await asyncio.gather(*(client.send(frame) for client in preview_targets), return_exceptions=True)
+                targets = tuple(dict.fromkeys(preview_targets + quick_overview_targets))
+                await asyncio.gather(*(client.send(frame) for client in targets), return_exceptions=True)
             except Exception as exc:
                 print("Desktop preview error:", exc)
         rect = state.get("rect")
@@ -284,7 +304,7 @@ async def stream_loop():
                 await asyncio.gather(*(client.send(frame) for client in pad_targets), return_exceptions=True)
             except Exception as exc:
                 print("Capture/stream error:", exc)
-        target_fps = 8 if preview_targets else STREAM_FPS
+        target_fps = 10 if (preview_targets or quick_overview_targets) else STREAM_FPS
         next_frame += 1.0 / target_fps
         delay = max(0.0, next_frame - time.perf_counter())
         if delay == 0:
@@ -386,7 +406,7 @@ class App:
         heading.pack(side="left", fill="y", pady=5)
         tk.Label(heading, text="SHADOWPAD", font=("Segoe UI", 22, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w")
         tk.Label(heading, text="made by sinner_shadow", font=("Segoe UI", 9, "bold"), fg="#22d3ee", bg="#101827").pack(anchor="w")
-        tk.Label(wrap, text=f"v{APP_VERSION} • Android tablet bridge • multi-monitor zone selection", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(6, 10))
+        tk.Label(wrap, text=f"v{APP_VERSION} • Wi-Fi optimized • Quick Work support • multi-monitor", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(6, 10))
 
         self.info = tk.Label(wrap, text="Server starting…", font=("Segoe UI", 10), fg="#7dd3fc", bg="#101827", justify="left", anchor="w")
         self.info.pack(fill="x")

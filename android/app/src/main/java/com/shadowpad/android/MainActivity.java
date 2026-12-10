@@ -2,6 +2,8 @@ package com.shadowpad.android;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.graphics.*;
 import android.view.*;
@@ -15,16 +17,19 @@ import org.json.JSONObject;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
     private EditText hostInput, pinInput;
     private TextView status;
     private PadView pad;
     private FrameLayout padRoot;
-    private Button zoneButton, applyButton, cancelButton;
-    private final ExecutorService inputSender = Executors.newSingleThreadExecutor();
+    private Button zoneButton, applyButton, cancelButton, settingsButton;
+    private boolean quickZoneEnabled = true, alignmentEnabled = false, quickWorkEnabled = false, quickZoneActive = false;
+    private int quickIdleSeconds = 3;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private float previousCenterY = 0.5f;
+    private boolean hasPreviousZone = false;
     private WebSocketClient socket;
     private int desktopLeft, desktopTop, desktopWidth, desktopHeight;
 
@@ -37,13 +42,13 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        loadZoneSettings();
         showConnect(null);
     }
 
     private void showConnect(String message) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         panel.setPadding(28, 24, 28, 24);
         panel.setBackgroundColor(Color.rgb(16, 24, 39));
         ImageView brandIcon = new ImageView(this);
@@ -60,22 +65,22 @@ public class MainActivity extends Activity {
         title.setText("SHADOWPAD"); title.setTextColor(Color.WHITE);
         title.setTextSize(26); title.setTypeface(null, 1); panel.addView(title);
         TextView sub = new TextView(this);
-        sub.setText("Connect over Wi-Fi or USB");
+        sub.setText("Connect over Wi-Fi or USB tethering");
         sub.setTextColor(0xffa9b8cc); sub.setPadding(0, 4, 0, 18); panel.addView(sub);
         hostInput = new EditText(this);
-        hostInput.setSingleLine(); hostInput.setHint("PC IP address");
+        hostInput.setSingleLine(); hostInput.setHint("Windows PC IP address");
         hostInput.setTextColor(Color.WHITE); hostInput.setHintTextColor(0xff8494aa);
         hostInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         panel.addView(hostInput);
         pinInput = new EditText(this); pinInput.setSingleLine(); pinInput.setInputType(2);
         pinInput.setHint("6-digit pairing PIN"); pinInput.setTextColor(Color.WHITE);
         pinInput.setHintTextColor(0xff8494aa); panel.addView(pinInput);
-        Button connect = new Button(this); connect.setText("Connect"); panel.addView(connect);
+        Button connect = new Button(this); connect.setText("CONNECT"); panel.addView(connect);
         status = new TextView(this); status.setTextColor(0xff7dd3fc); status.setPadding(0, 14, 0, 0);
-        status.setText(message == null ? "Enter the IP address and PIN shown in the Windows app." : message);
+        status.setText(message == null ? "Enter the PC address and PIN shown in ShadowPad Desktop." : message);
         panel.addView(status);
         TextView usbHelp = new TextView(this);
-        usbHelp.setText("For USB connection, connect your tablet, enable USB tethering, then enter your PC IP address.");
+        usbHelp.setText("USB: connect the tablet to the PC, enable USB tethering, then enter the PC's USB adapter IP.");
         usbHelp.setTextColor(0xffa9b8cc); usbHelp.setTextSize(12); usbHelp.setPadding(0, 18, 0, 0); panel.addView(usbHelp);
         connect.setOnClickListener(v -> connect());
         setContentView(panel);
@@ -84,7 +89,7 @@ public class MainActivity extends Activity {
     private void connect() {
         final String host = hostInput.getText().toString().trim();
         final String pin = pinInput.getText().toString().trim();
-        if (host.isEmpty() || pin.length() != 6) { status.setText("Enter the PC IP address and 6-digit PIN."); return; }
+        if (host.isEmpty() || pin.length() != 6) { status.setText("Enter the PC IP and 6-digit PIN."); return; }
         status.setText("Connecting…");
         try {
             socket = new WebSocketClient(new URI("ws://" + host + ":8765")) {
@@ -104,6 +109,9 @@ public class MainActivity extends Activity {
                             runOnUiThread(() -> { if (pad != null) pad.setSelecting(false); updateZoneControls(false); });
                         } else if ("selection_cancelled".equals(type)) {
                             runOnUiThread(() -> { if (pad != null) pad.setSelecting(false); updateZoneControls(false); });
+                        } else if ("quick_zone_state".equals(type)) {
+                            boolean active = o.optBoolean("active", false);
+                            runOnUiThread(() -> quickZoneActive = active);
                         } else if (o.has("message") && !o.optBoolean("ok")) {
                             runOnUiThread(() -> { if (status != null) status.setText(o.optString("message")); });
                         }
@@ -120,14 +128,78 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) { }
                 }
                 @Override public void onClose(int code, String reason, boolean remote) {
-                    runOnUiThread(() -> { if (pad != null) pad.releaseFrames(); pad = null; showConnect("Connection closed: " + reason); });
+                    runOnUiThread(() -> { if (pad != null) pad.releaseFrames(); pad = null; showConnect("Disconnected: " + reason); });
                 }
                 @Override public void onError(Exception e) {
-                    runOnUiThread(() -> { if (pad == null) showConnect("Connection error. Check the IP address, PIN, and firewall settings."); });
+                    runOnUiThread(() -> { if (pad == null) showConnect("Connection error. Check IP, PIN and firewall."); });
                 }
             };
             socket.setConnectionLostTimeout(15); socket.connect();
-        } catch (Exception e) { status.setText("The entered address is invalid."); }
+        } catch (Exception e) { status.setText("Invalid address."); }
+    }
+
+    private void loadZoneSettings() {
+        android.content.SharedPreferences p = getSharedPreferences("shadowpad_zone", MODE_PRIVATE);
+        quickZoneEnabled = p.getBoolean("quick_zone", true);
+        alignmentEnabled = p.getBoolean("alignment", false);
+        quickWorkEnabled = p.getBoolean("quick_work", false);
+        quickIdleSeconds = p.getInt("quick_idle", 3);
+        hasPreviousZone = p.getBoolean("has_previous", false);
+        previousCenterY = p.getFloat("previous_center_y", 0.5f);
+    }
+
+    private void saveZoneSettings() {
+        getSharedPreferences("shadowpad_zone", MODE_PRIVATE).edit()
+                .putBoolean("quick_zone", quickZoneEnabled)
+                .putBoolean("alignment", alignmentEnabled)
+                .putBoolean("quick_work", quickWorkEnabled)
+                .putInt("quick_idle", quickIdleSeconds)
+                .putBoolean("has_previous", hasPreviousZone)
+                .putFloat("previous_center_y", previousCenterY).apply();
+    }
+
+    private void showZoneSettings() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(8), dp(20), dp(4));
+        CheckBox quick = new CheckBox(this);
+        quick.setText("Quick Zone — enter Zone Changer with 5 taps");
+        quick.setTextColor(0xff101827); quick.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff22d3ee));
+        quick.setChecked(quickZoneEnabled); content.addView(quick);
+        TextView quickHint = new TextView(this);
+        quickHint.setText("Tap the screen five times quickly to open the full-desktop zone picker.");
+        quickHint.setTextColor(0xff64748b); quickHint.setTextSize(12); quickHint.setPadding(dp(34), 0, 0, dp(12)); content.addView(quickHint);
+        CheckBox quickWork = new CheckBox(this);
+        quickWork.setText("QUICK WORK — tap anywhere to create an automatic zoom zone");
+        quickWork.setTextColor(0xff101827); quickWork.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff22d3ee));
+        quickWork.setChecked(quickWorkEnabled); content.addView(quickWork);
+        TextView workHint = new TextView(this);
+        workHint.setText("After writing stops, ShadowPad returns to the full desktop automatically.");
+        workHint.setTextColor(0xff64748b); workHint.setTextSize(12); workHint.setPadding(dp(34), 0, 0, dp(8)); content.addView(workHint);
+        TextView idleLabel = new TextView(this); idleLabel.setText("Return to full desktop after inactivity");
+        idleLabel.setTextColor(0xff101827); content.addView(idleLabel);
+        Spinner idleSpinner = new Spinner(this);
+        String[] idleOptions = {"1 second", "2 seconds", "3 seconds", "4 seconds", "5 seconds", "7 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds"};
+        ArrayAdapter<String> idleAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, idleOptions);
+        idleSpinner.setAdapter(idleAdapter);
+        int[] idleValues = {1,2,3,4,5,7,10,15,20,30};
+        int idleIndex = 2; for (int i=0;i<idleValues.length;i++) if(idleValues[i]==quickIdleSeconds) idleIndex=i;
+        idleSpinner.setSelection(idleIndex); content.addView(idleSpinner);
+        CheckBox align = new CheckBox(this);
+        align.setText("ALIGNMENT — keep the new zone on the previous zone's horizontal line");
+        align.setTextColor(0xff101827); align.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff22d3ee));
+        align.setChecked(alignmentEnabled); content.addView(align);
+        TextView alignHint = new TextView(this);
+        alignHint.setText("When enabled, the new zone keeps its vertical center aligned with the last applied zone.");
+        alignHint.setTextColor(0xff64748b); alignHint.setTextSize(12); alignHint.setPadding(dp(34), 0, 0, 0); content.addView(alignHint);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("ZONE SETTINGS")
+                .setView(content).setNegativeButton("CANCEL", (d, w) -> {})
+                .setPositiveButton("SAVE", (d, w) -> {
+                    quickZoneEnabled = quick.isChecked(); alignmentEnabled = align.isChecked();
+                    quickWorkEnabled = quickWork.isChecked(); quickIdleSeconds = idleValues[idleSpinner.getSelectedItemPosition()];
+                    quickZoneActive = false; saveZoneSettings(); sendQuickWorkConfig();
+                }).create();
+        dialog.show();
     }
 
     private GradientDrawable buttonBackground(int color) {
@@ -138,41 +210,39 @@ public class MainActivity extends Activity {
         b.setAllCaps(false); b.setTextSize(13); b.setBackground(buttonBackground(color));
         return b;
     }
+    private void sendQuickWorkConfig() {
+        try { JSONObject p = new JSONObject(); p.put("type", "quick_work_config"); p.put("enabled", quickWorkEnabled); p.put("idle_seconds", quickIdleSeconds); sendCommand(p); }
+        catch (Exception ignored) { }
+    }
     private void showPad() {
         if (pad != null) return;
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        root.setBackgroundColor(Color.BLACK);
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(8), dp(4), dp(8), dp(4));
-        toolbar.setBackgroundColor(0xff101827);
-        zoneButton = makeOverlayButton("Region", 0xff0e7490);
-        applyButton = makeOverlayButton("Apply", 0xff0891b2);
-        cancelButton = makeOverlayButton("Cancel", 0xff334155);
-        toolbar.addView(zoneButton, new LinearLayout.LayoutParams(0, dp(44), 1));
-        toolbar.addView(applyButton, new LinearLayout.LayoutParams(0, dp(44), 1));
-        toolbar.addView(cancelButton, new LinearLayout.LayoutParams(0, dp(44), 1));
+        padRoot = new FrameLayout(this); padRoot.setBackgroundColor(Color.BLACK);
+        pad = new PadView(this); padRoot.addView(pad, new FrameLayout.LayoutParams(-1, -1));
+        zoneButton = makeOverlayButton("ZONE", 0xff0e7490);
+        FrameLayout.LayoutParams zp = new FrameLayout.LayoutParams(dp(76), dp(44), Gravity.TOP | Gravity.RIGHT);
+        zp.setMargins(0, dp(12), dp(12), 0); padRoot.addView(zoneButton, zp);
         zoneButton.setOnClickListener(v -> beginZoneSelection());
+        settingsButton = makeOverlayButton("⚙", 0xff334155);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(48), dp(44), Gravity.TOP | Gravity.LEFT);
+        sp.setMargins(dp(12), dp(12), 0, 0); padRoot.addView(settingsButton, sp);
+        settingsButton.setOnClickListener(v -> showZoneSettings());
+        applyButton = makeOverlayButton("APPLY NOW", 0xff0891b2);
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(dp(150), dp(48), Gravity.BOTTOM | Gravity.RIGHT);
+        ap.setMargins(0, 0, dp(14), dp(14)); padRoot.addView(applyButton, ap);
         applyButton.setOnClickListener(v -> applyZone());
+        cancelButton = makeOverlayButton("CANCEL", 0xff334155);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(112), dp(48), Gravity.BOTTOM | Gravity.LEFT);
+        cp.setMargins(dp(14), 0, 0, dp(14)); padRoot.addView(cancelButton, cp);
         cancelButton.setOnClickListener(v -> cancelZoneSelection());
-        root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(54)));
-        pad = new PadView(this);
-        root.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
-        padRoot = new FrameLayout(this);
-        padRoot.addView(root, new FrameLayout.LayoutParams(-1, -1));
-        updateZoneControls(false);
-        setContentView(padRoot);
+        updateZoneControls(false); setContentView(padRoot); sendQuickWorkConfig();
     }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void updateZoneControls(boolean selecting) {
         if (zoneButton == null) return;
         zoneButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
-        if (applyButton != null) applyButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
-        if (cancelButton != null) cancelButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        if (settingsButton != null) settingsButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        applyButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        cancelButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
     }
     private void sendCommand(JSONObject packet) {
         if (socket != null && socket.isOpen()) socket.send(packet.toString());
@@ -187,6 +257,12 @@ public class MainActivity extends Activity {
     private void applyZone() {
         if (pad == null || desktopWidth <= 0 || desktopHeight <= 0) return;
         float[] r = pad.getSelection();
+        if (alignmentEnabled && hasPreviousZone) {
+            float hNorm = r[3] - r[1];
+            float alignedTop = previousCenterY - hNorm / 2f;
+            alignedTop = Math.max(0f, Math.min(1f - hNorm, alignedTop));
+            r[1] = alignedTop; r[3] = alignedTop + hNorm;
+        }
         int x = desktopLeft + Math.round(r[0] * desktopWidth);
         int y = desktopTop + Math.round(r[1] * desktopHeight);
         int w = Math.max(8, Math.round((r[2] - r[0]) * desktopWidth));
@@ -198,7 +274,8 @@ public class MainActivity extends Activity {
             JSONObject packet = new JSONObject(); packet.put("type", "set_region");
             packet.put("x", x); packet.put("y", y); packet.put("width", w); packet.put("height", h);
             sendCommand(packet);
-            pad.setSelecting(false); updateZoneControls(false);
+            previousCenterY = (r[1] + r[3]) / 2f; hasPreviousZone = true; saveZoneSettings();
+            pad.setSelecting(false); updateZoneControls(false); if (quickWorkEnabled) quickZoneActive = true;
         } catch (Exception ignored) { }
     }
     private void cancelZoneSelection() {
@@ -248,44 +325,41 @@ public class MainActivity extends Activity {
             c.drawRect(l,t,r,b,border);
             float radius=dp(8); c.drawCircle(r,b,radius,handle);
             border.setStyle(Paint.Style.FILL); border.setTextSize(dp(13));
-            c.drawText("All displays • Drag to move • Drag the corner to resize",drawLeft+dp(8),Math.max(dp(20),t-dp(10)),border);
+            c.drawText("ALL DISPLAYS  •  DRAG TO MOVE  •  CORNER TO RESIZE",drawLeft+dp(8),Math.max(dp(20),t-dp(10)),border);
             border.setStyle(Paint.Style.STROKE);
         }
         private float clamp(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
         private float normX(float x){return clamp((x-drawLeft)/Math.max(1,drawWidth),0,1);}
         private float normY(float y){return clamp((y-drawTop)/Math.max(1,drawHeight),0,1);}
         float[] getSelection(){return new float[]{sx,sy,ex,ey};}
-        private float[] mapInk(float x, float y) {
-            // Raw 1:1 touch/stylus mapping. No gain, smoothing, filtering, cleanup,
-            // prediction, or handwriting conversion is applied.
-            return new float[]{normX(x), normY(y)};
-        }
-        private void sendPacket(JSONObject packet) {
-            final String payload = packet.toString();
-            try { inputSender.execute(() -> {
-                WebSocketClient active = socket;
-                if (active != null && active.isOpen()) {
-                    try { active.send(payload); } catch (Exception ignored) { }
-                }
-            }); } catch (java.util.concurrent.RejectedExecutionException ignored) { }
-        }
         private void sendPoint(String action,float x,float y){
-            if(drawWidth<=0||drawHeight<=0)return;
-            float[] n = mapInk(x,y);
-            try{JSONObject p=new JSONObject();p.put("type","pen");p.put("action",action);p.put("x",n[0]);p.put("y",n[1]);sendPacket(p);}catch(Exception ignored){}
+            if(socket==null||!socket.isOpen()||drawWidth<=0||drawHeight<=0)return;
+            float nx=(x-drawLeft)/drawWidth, ny=(y-drawTop)/drawHeight;
+            if(nx<0||nx>1||ny<0||ny>1)return;
+            try{JSONObject p=new JSONObject();p.put("type","pen");p.put("action",action);p.put("x",nx);p.put("y",ny);socket.send(p.toString());}catch(Exception ignored){}
         }
-        private void sendStroke(MotionEvent e){
-            if(drawWidth<=0||drawHeight<=0)return;
-            try{
-                JSONArray points=new JSONArray();
-                for(int i=0;i<e.getHistorySize();i++){
-                    float[] n=mapInk(e.getHistoricalX(i),e.getHistoricalY(i));
-                    JSONArray point=new JSONArray();point.put(n[0]);point.put(n[1]);points.put(point);
-                }
-                float[] n=mapInk(e.getX(),e.getY());
-                JSONArray point=new JSONArray();point.put(n[0]);point.put(n[1]);points.put(point);
-                JSONObject p=new JSONObject();p.put("type","pen");p.put("action","stroke");p.put("points",points);sendPacket(p);
-            }catch(Exception ignored){}
+        private void sendStroke(MotionEvent e,float x,float y){
+            if(socket==null||!socket.isOpen()||drawWidth<=0||drawHeight<=0)return;
+            try{JSONArray points=new JSONArray();for(int i=0;i<e.getHistorySize();i++)addPoint(points,e.getHistoricalX(i),e.getHistoricalY(i));addPoint(points,x,y);if(points.length()==0)return;JSONObject p=new JSONObject();p.put("type","pen");p.put("action","stroke");p.put("points",points);socket.send(p.toString());}catch(Exception ignored){}
+        }
+        private void addPoint(JSONArray points,float x,float y)throws Exception{float nx=(x-drawLeft)/drawWidth,ny=(y-drawTop)/drawHeight;if(nx<0||nx>1||ny<0||ny>1)return;JSONArray point=new JSONArray();point.put(nx);point.put(ny);points.put(point);}
+        private final ArrayList<float[]> pendingTaps = new ArrayList<>();
+        private final Handler tapHandler = new Handler(Looper.getMainLooper());
+        private final Runnable finishTapSequence = () -> {
+            if (pendingTaps.size() >= 5 && quickZoneEnabled) {
+                pendingTaps.clear(); beginZoneSelection();
+            } else {
+                for (float[] point : pendingTaps) { sendPoint("down", point[0], point[1]); sendPoint("up", point[0], point[1]); }
+                pendingTaps.clear();
+            }
+        };
+        private boolean penStarted;
+        private float touchStartX, touchStartY;
+
+        private void flushPendingTaps() {
+            tapHandler.removeCallbacks(finishTapSequence);
+            for (float[] point : pendingTaps) { sendPoint("down", point[0], point[1]); sendPoint("up", point[0], point[1]); }
+            pendingTaps.clear();
         }
 
         @Override public boolean onTouchEvent(MotionEvent event){
@@ -324,23 +398,39 @@ public class MainActivity extends Activity {
             }
             switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
-                    if (x < drawLeft || y < drawTop || x > drawLeft + drawWidth || y > drawTop + drawHeight) return true;
-                    penStarted=true; drawing=true;
-                    sendPoint("down",x,y);
+                    touchStartX=x; touchStartY=y; penStarted=false; drawing=true;
+                    if (quickWorkEnabled && !quickZoneActive) {
+                        if (socket != null && socket.isOpen() && drawWidth > 0 && drawHeight > 0) {
+                            try { JSONObject q = new JSONObject(); q.put("type", "quick_touch"); q.put("x", normX(x)); q.put("y", normY(y)); socket.send(q.toString()); quickZoneActive = true; }
+                            catch (Exception ignored) { }
+                        }
+                        drawing=false; return true;
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if(penStarted) sendStroke(event);
+                    if(!penStarted && (Math.abs(x-touchStartX)>dp(9)||Math.abs(y-touchStartY)>dp(9))){
+                        flushPendingTaps(); penStarted=true; sendPoint("down",touchStartX,touchStartY);
+                    }
+                    if(penStarted) sendStroke(event,x,y);
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if(penStarted) sendPoint("up",x,y);
+                    if(penStarted){ sendPoint("up",x,y); }
+                    else if(drawing){
+                        if(quickWorkEnabled) { /* tap-to-zoom is handled on ACTION_DOWN */ }
+                        else if(quickZoneEnabled){
+                            pendingTaps.add(new float[]{x,y});
+                            tapHandler.removeCallbacks(finishTapSequence);
+                            tapHandler.postDelayed(finishTapSequence, 420);
+                        } else { sendPoint("down",x,y); sendPoint("up",x,y); }
+                    }
                     drawing=false; penStarted=false; return true;
                 case MotionEvent.ACTION_CANCEL:
                     if(penStarted)sendPoint("up",x,y); drawing=false; penStarted=false; return true;
                 default:return true;
             }
         }
-        void releaseFrames(){ Bitmap p=pendingFrame.getAndSet(null);if(p!=null&&!p.isRecycled())p.recycle();if(currentFrame!=null&&!currentFrame.isRecycled())currentFrame.recycle();currentFrame=null;}
+        void releaseFrames(){tapHandler.removeCallbacks(finishTapSequence); pendingTaps.clear(); Bitmap p=pendingFrame.getAndSet(null);if(p!=null&&!p.isRecycled())p.recycle();if(currentFrame!=null&&!currentFrame.isRecycled())currentFrame.recycle();currentFrame=null;}
     }
     @Override public void onBackPressed(){if(socket!=null)socket.close();if(pad!=null)pad.releaseFrames();pad=null;showConnect(null);}
-    @Override protected void onDestroy(){if(socket!=null)socket.close();if(pad!=null)pad.releaseFrames();inputSender.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){if(socket!=null)socket.close();if(pad!=null)pad.releaseFrames();super.onDestroy();}
 }

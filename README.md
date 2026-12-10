@@ -1,4 +1,4 @@
-# ShadowPad v1.0.2
+# ShadowPad v2.0.0
 
 **Turn your Android tablet into a live screen surface and drawing input for your Windows PC.**
 
@@ -6,12 +6,12 @@
 
 ShadowPad connects an Android tablet to a Windows computer. It streams a selected part of the Windows desktop to the tablet and sends touch or stylus movement back to Windows as mouse input. It is designed for annotating PDFs, writing on presentations, explaining lessons, and controlling a selected desktop area from a tablet.
 
-This is the unified **v1.0.2** release. Android and Windows are two parts of the same ShadowPad release; they do not have separate product version numbers.
+This is the unified **v1.0.1** release. Android and Windows are two parts of the same ShadowPad release; they do not have separate product version numbers.
 
 ## Contents
 
 - [What ShadowPad does](#what-shadowpad-does)
-- [What's new in v1.0.2](#whats-new-in-v101)
+- [What's new in v1.0.1](#whats-new-in-v101)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Install and run](#install-and-run)
@@ -52,14 +52,14 @@ The Android app is the tablet-side display and input surface. It:
 - Provides an on-screen **ZONE** control to change the selected desktop area without returning to the PC.
 - Displays the entire virtual desktop in zone-selection mode, including connected monitors.
 
-## What's new in v1.0.2
+## What's new in v1.0.1
 
 - **Quick Zone:** enable the setting and tap the active pad five times quickly to open Zone Changer.
 - **Full desktop preview:** the tablet can request a preview of the entire Windows virtual desktop.
 - **Move and resize:** drag inside the cyan rectangle to move it; drag its lower-right handle to resize it. Drag outside the rectangle to draw a fresh zone.
 - **Release to apply:** release your finger after moving or resizing the zone to apply it automatically. Cancel remains available to discard the change.
 - **Multi-monitor selection:** the picker uses the Windows virtual desktop bounds, so monitors arranged to the left, right, above, or below the primary display can be included in the selection.
-- **Unified release numbering:** both components are distributed as ShadowPad v1.0.2.
+- **Unified release numbering:** both components are distributed as ShadowPad v2.0.0.
 - Existing continuous pen input, high-quality capture, pairing PIN, and configurable desktop shortcuts are retained.
 
 ## How it works
@@ -108,7 +108,7 @@ The devices must be able to reach each other over the same local network, or thr
 
 ### Windows
 
-1. Download and extract the ShadowPad v1.0.2 source package.
+1. Download and extract the ShadowPad v2.0.0 source package.
 2. Open the `windows` folder.
 3. Run `Run-ShadowPad.bat`.
 4. On first run, the script installs the Python dependencies listed in `requirements.txt`.
@@ -167,7 +167,7 @@ In **ZONE SETTINGS**, enable **ALIGNMENT** to keep the vertical center of the ne
 
 ## Multiple monitors
 
-ShadowPad v1.0.2 uses the Windows **virtual desktop** bounds for Android zone selection. This is the combined coordinate space containing all connected displays, rather than only the primary monitor.
+ShadowPad v2.0.0 uses the Windows **virtual desktop** bounds for Android zone selection. This is the combined coordinate space containing all connected displays, rather than only the primary monitor.
 
 Examples of supported layouts include:
 
@@ -252,7 +252,7 @@ This installs PyInstaller and creates a standalone Windows executable in `window
 
 The Windows server listens on available network interfaces so the tablet can connect over Wi-Fi or USB tethering. Allow the application through Windows Firewall only on networks you trust.
 
-**Security note:** v1.0.2 uses `ws://` without transport encryption. The six-digit PIN is a basic pairing check, not strong authentication or encryption. Use ShadowPad on a trusted private network. Do not expose port 8765 directly to the public internet or forward it from your router.
+**Security note:** v1.0.1 uses `ws://` without transport encryption. The six-digit PIN is a basic pairing check, not strong authentication or encryption. Use ShadowPad on a trusted private network. Do not expose port 8765 directly to the public internet or forward it from your router.
 
 ## Troubleshooting
 
@@ -286,7 +286,7 @@ The Windows server listens on available network interfaces so the tablet can con
 
 ### Mouse or keyboard hook errors
 
-Close ShadowPad and restart the latest v1.0.2 build. If the Windows input stops responding, terminate the ShadowPad/Python process from Task Manager before trying again. Do not keep using a build that interferes with normal input.
+Close ShadowPad and restart the latest v1.0.1 build. If the Windows input stops responding, terminate the ShadowPad/Python process from Task Manager before trying again. Do not keep using a build that interferes with normal input.
 
 ## Known limitations
 
@@ -300,7 +300,7 @@ Close ShadowPad and restart the latest v1.0.2 build. If the Windows input stops 
 ## Project layout
 
 ```text
-ShadowPad-v1.0.2/
+ShadowPad-v1.0.1/
 ├── .github/
 │   └── workflows/
 │       └── android-apk.yml
@@ -322,30 +322,17 @@ ShadowPad-v1.0.2/
 
 ## Credits
 
-**ShadowPad v1.0.2**  
+**ShadowPad v2.0.0**  
 Made by **sinner_shadow**.
 
 Your tablet. Your screen. Your workspace.
 
 
-## v1.0.2 Release Notes
+## v1.0.1 Release Notes
 
 - Added Android Quick Zone settings with an optional five-tap gesture to enter Zone Changer.
 - Added drag-to-move, drag-to-resize, and draw-new-zone gestures.
 - Added automatic zone apply when the finger is released, with Apply Now and Cancel controls.
 - Added optional ALIGNMENT to keep the new zone on the previous zone's horizontal line.
 - Saved Quick Zone, ALIGNMENT, and the previous zone alignment reference on Android.
-- Kept the Windows companion and Android app on the same unified version number: **1.0.2**.
-
-
-## نسخه ۱.۰.۲ — موتور نوشتار دقیق
-
-- The Android interface remains in English. Persian handwriting is passed through as touch/stylus input without translating, replacing, or reordering characters. Region and Settings controls stay outside the desktop image.
-- شروع نوشتن بدون آستانه حرکتی ۹ پیکسلی انجام می‌شود؛ بنابراین حرکت‌های بسیار ریز انگشت حذف نمی‌شوند.
-- تأخیر ۴۲۰ میلی‌ثانیه‌ای تشخیص پنج‌ضربه‌ای از مسیر نوشتن حذف شده است. برای تغییر محدوده از دکمه «محدوده» استفاده کنید.
-- تقویت تطبیقی حرکت‌های کوچک اضافه شده است: حرکت‌های کوتاه انگشت تقویت بیشتری می‌گیرند و با بزرگ‌تر شدن حرکت، ضریب به حالت عادی برمی‌گردد. قلم نوری ضریب ملایم‌تری دارد.
-- ارسال رویدادهای قلم از رشته جداگانه انجام می‌شود تا ارسال شبکه‌ای مستقیماً نخ رابط لمسی را متوقف نکند.
-- ویندوز نقاط هر بسته حرکت را با یک فراخوانی دسته‌ای SendInput تزریق می‌کند تا سربار هر نقطه کمتر شود.
-- نسخه ویندوز و اندروید هر دو ۱.۰.۲ هستند.
-
-**محدودیت آزمون:** این محیط به تبلت واقعی و محیط ساخت اندروید متصل نیست؛ بنابراین این بسته از نظر کد پایتون و ساختار فایل بررسی شده، اما APK و رفتار قلم روی دستگاه واقعی هنوز باید از طریق GitHub Actions و سپس روی تبلت آزمایش شوند.
+- Kept the Windows companion and Android app on the same unified version number: **1.0.1**.
