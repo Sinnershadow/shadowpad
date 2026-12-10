@@ -21,14 +21,24 @@ from PIL import Image
 import tkinter as tk
 from tkinter import ttk
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
+# Keep screen-capture coordinates and SendInput coordinates in the same
+# physical-pixel coordinate space on high-DPI / scaled Windows displays.
+try:
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+except Exception:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
 HOST, PORT = "0.0.0.0", 8765
 JPEG_QUALITY, STREAM_FPS = 84, 24
 MAX_FRAME_SIZE = (1920, 1200)
 PIN = f"{secrets.randbelow(1_000_000):06d}"
 clients = set()
 selection_clients = set()
-state = {"rect": None, "drawing": False, "running": True, "quick_work": False, "quick_idle": 3, "last_pen": 0.0}
+state = {"rect": None, "drawing": False, "running": True, "quick_work": False, "quick_idle": 3, "quick_zone_percent": 32, "last_pen": 0.0}
 CONFIG_PATH = Path(__file__).with_name("shadowpad-settings.json")
 
 user32 = ctypes.windll.user32
@@ -200,6 +210,10 @@ async def handler(ws):
                     state["quick_idle"] = max(1, min(30, int(msg.get("idle_seconds", 3))))
                 except (TypeError, ValueError):
                     state["quick_idle"] = 3
+                try:
+                    state["quick_zone_percent"] = max(20, min(80, int(msg.get("zone_percent", 32))))
+                except (TypeError, ValueError):
+                    state["quick_zone_percent"] = 32
                 state["rect"] = None if state["quick_work"] else state.get("rect")
                 await ws.send(json.dumps({"type": "quick_zone_state", "active": False}))
                 continue
@@ -209,7 +223,8 @@ async def handler(ws):
                     nx = max(0.0, min(1.0, float(msg.get("x", 0.5))))
                     ny = max(0.0, min(1.0, float(msg.get("y", 0.5))))
                     left, top, dw, dh = bounds
-                    rw, rh = max(240, round(dw * 0.42)), max(180, round(dh * 0.42))
+                    zone_scale = state["quick_zone_percent"] / 100.0
+                    rw, rh = max(240, round(dw * zone_scale)), max(180, round(dh * zone_scale))
                     rw, rh = min(rw, dw), min(rh, dh)
                     cx, cy = left + round(nx * dw), top + round(ny * dh)
                     x = max(left, min(cx - rw // 2, left + dw - rw))

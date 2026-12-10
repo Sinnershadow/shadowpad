@@ -1,13 +1,15 @@
-
 name: Build ShadowPad APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    tags:
+      - 'v*'
+  release:
+    types: [published]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -17,24 +19,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Read version
+        id: version
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Build release APK
         working-directory: android
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon assembleRelease
 
-      - name: Upload APK
+      - name: Name APK for the release
+        run: cp android/app/build/outputs/apk/release/app-release.apk "ShadowPad-${{ steps.version.outputs.version }}.apk"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ShadowPad-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: ShadowPad-${{ steps.version.outputs.version }}
+          path: ShadowPad-${{ steps.version.outputs.version }}.apk
           if-no-files-found: error
+
+      - name: Upload APK to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in $(seq 1 60); do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          gh release upload "$GITHUB_REF_NAME" "ShadowPad-${{ steps.version.outputs.version }}.apk" --clobber

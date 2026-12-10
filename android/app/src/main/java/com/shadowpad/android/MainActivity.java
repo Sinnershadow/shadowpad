@@ -26,7 +26,7 @@ public class MainActivity extends Activity {
     private FrameLayout padRoot;
     private Button zoneButton, applyButton, cancelButton, settingsButton;
     private boolean quickZoneEnabled = true, alignmentEnabled = false, quickWorkEnabled = false, quickZoneActive = false;
-    private int quickIdleSeconds = 3;
+    private int quickIdleSeconds = 3, quickZonePercent = 32;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private float previousCenterY = 0.5f;
     private boolean hasPreviousZone = false;
@@ -144,6 +144,7 @@ public class MainActivity extends Activity {
         alignmentEnabled = p.getBoolean("alignment", false);
         quickWorkEnabled = p.getBoolean("quick_work", false);
         quickIdleSeconds = p.getInt("quick_idle", 3);
+        quickZonePercent = p.getInt("quick_zone_percent", 32);
         hasPreviousZone = p.getBoolean("has_previous", false);
         previousCenterY = p.getFloat("previous_center_y", 0.5f);
     }
@@ -154,6 +155,7 @@ public class MainActivity extends Activity {
                 .putBoolean("alignment", alignmentEnabled)
                 .putBoolean("quick_work", quickWorkEnabled)
                 .putInt("quick_idle", quickIdleSeconds)
+                .putInt("quick_zone_percent", quickZonePercent)
                 .putBoolean("has_previous", hasPreviousZone)
                 .putFloat("previous_center_y", previousCenterY).apply();
     }
@@ -176,6 +178,22 @@ public class MainActivity extends Activity {
         TextView workHint = new TextView(this);
         workHint.setText("After writing stops, ShadowPad returns to the full desktop automatically.");
         workHint.setTextColor(0xff64748b); workHint.setTextSize(12); workHint.setPadding(dp(34), 0, 0, dp(8)); content.addView(workHint);
+        TextView zoneSizeLabel = new TextView(this);
+        zoneSizeLabel.setText("Quick Work Zone Size: " + quickZonePercent + "% of desktop");
+        zoneSizeLabel.setTextColor(0xff101827); content.addView(zoneSizeLabel);
+        SeekBar zoneSizeBar = new SeekBar(this); zoneSizeBar.setMax(60);
+        zoneSizeBar.setProgress(Math.max(0, Math.min(60, quickZonePercent - 20)));
+        zoneSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                zoneSizeLabel.setText("Quick Work Zone Size: " + (progress + 20) + "% of desktop");
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        content.addView(zoneSizeBar);
+        TextView zoneSizeHint = new TextView(this);
+        zoneSizeHint.setText("Smaller zones show a tighter area; the selected area is fitted to the tablet screen.");
+        zoneSizeHint.setTextColor(0xff64748b); zoneSizeHint.setTextSize(11); content.addView(zoneSizeHint);
         TextView idleLabel = new TextView(this); idleLabel.setText("Return to full desktop after inactivity");
         idleLabel.setTextColor(0xff101827); content.addView(idleLabel);
         Spinner idleSpinner = new Spinner(this);
@@ -197,6 +215,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("SAVE", (d, w) -> {
                     quickZoneEnabled = quick.isChecked(); alignmentEnabled = align.isChecked();
                     quickWorkEnabled = quickWork.isChecked(); quickIdleSeconds = idleValues[idleSpinner.getSelectedItemPosition()];
+                    quickZonePercent = zoneSizeBar.getProgress() + 20;
                     quickZoneActive = false; saveZoneSettings(); sendQuickWorkConfig();
                 }).create();
         dialog.show();
@@ -211,7 +230,7 @@ public class MainActivity extends Activity {
         return b;
     }
     private void sendQuickWorkConfig() {
-        try { JSONObject p = new JSONObject(); p.put("type", "quick_work_config"); p.put("enabled", quickWorkEnabled); p.put("idle_seconds", quickIdleSeconds); sendCommand(p); }
+        try { JSONObject p = new JSONObject(); p.put("type", "quick_work_config"); p.put("enabled", quickWorkEnabled); p.put("idle_seconds", quickIdleSeconds); p.put("zone_percent", quickZonePercent); sendCommand(p); }
         catch (Exception ignored) { }
     }
     private void showPad() {
@@ -416,7 +435,11 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP:
                     if(penStarted){ sendPoint("up",x,y); }
                     else if(drawing){
-                        if(quickWorkEnabled) { /* tap-to-zoom is handled on ACTION_DOWN */ }
+                        if(quickWorkEnabled) {
+                            // Once a zone is active, a short tap must remain a normal left click.
+                            // A drag is handled by the penStarted path above.
+                            if (quickZoneActive) { sendPoint("down", x, y); sendPoint("up", x, y); }
+                        }
                         else if(quickZoneEnabled){
                             pendingTaps.add(new float[]{x,y});
                             tapHandler.removeCallbacks(finishTapSequence);

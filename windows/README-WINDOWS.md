@@ -1,13 +1,15 @@
-# ShadowPad Windows 0.3.5 — Hook pointer and overflow fix
+# ShadowPad Windows Companion 2.0.1
+
+This is the Windows part of ShadowPad 2.0.1 and it uses the same version number as the Android app. New in 2.0.1: the companion is DPI-aware, the automatic Quick Work zone uses the size sent by the tablet (20-80%, default 32%), and the low-level pointer hooks stay as they were.
 
 ## What's fixed
 - Fixed 64-bit Windows low-level hook pointer declarations that caused `OverflowError` in `CallNextHookEx` (previously lines 393/400) and could interfere with mouse movement.
 - Explicitly typed hook installation, forwarding, message-loop and unhook Win32 APIs using pointer-sized parameters.
 - Global keyboard shortcuts can now be assigned with **Record key** for both area actions. Mouse Button 4/5 remain supported.
 - Keyboard and mouse low-level hooks run together; shortcuts are processed on the UI thread.
-- Tiny capture areas are accepted down to 8×8 pixels.
+- Tiny capture areas are accepted down to 8x8 pixels.
 - Small screen crops are sent as PNG to preserve fine text and pen edges without JPEG artifacts.
-- Larger crops use high-quality JPEG (quality 92, 4:4:4 chroma) and are not reduced below the configured 2560×1600 ceiling.
+- Larger crops use high-quality JPEG (quality 92, 4:4:4 chroma) and are not reduced below the configured 2560x1600 ceiling.
 - Android protocol is unchanged; no APK rebuild is required.
 
 ## Install
