@@ -21,7 +21,7 @@ from PIL import Image
 import tkinter as tk
 from tkinter import ttk
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 # Keep screen-capture coordinates and SendInput coordinates in the same
 # physical-pixel coordinate space on high-DPI / scaled Windows displays.
 try:
@@ -33,12 +33,13 @@ except Exception:
         pass
 
 HOST, PORT = "0.0.0.0", 8765
-JPEG_QUALITY, STREAM_FPS = 84, 24
+JPEG_QUALITY, STREAM_FPS = 82, 24
+PREVIEW_FPS = 15
 MAX_FRAME_SIZE = (1920, 1200)
 PIN = f"{secrets.randbelow(1_000_000):06d}"
 clients = set()
 selection_clients = set()
-state = {"rect": None, "drawing": False, "running": True, "quick_work": False, "quick_idle": 3, "quick_zone_percent": 32, "last_pen": 0.0}
+state = {"rect": None, "drawing": False, "running": True, "quick_work": False, "quick_idle": 3, "quick_zone_percent": 32, "quick_fullscreen": False, "last_pen": 0.0}
 CONFIG_PATH = Path(__file__).with_name("shadowpad-settings.json")
 
 user32 = ctypes.windll.user32
@@ -145,14 +146,14 @@ def encode_capture(rect, preview=False):
     output = io.BytesIO()
     if preview:
         # Full virtual-desktop preview is scaled for a responsive zone picker.
-        image.thumbnail((2560, 1600), Image.Resampling.LANCZOS)
-        image.save(output, format="JPEG", quality=86, optimize=False, progressive=False, subsampling=0)
-    elif image.width <= 1100 and image.height <= 750:
-        image.save(output, format="PNG", optimize=False, compress_level=1)
+        image.thumbnail((1920, 1200), Image.Resampling.LANCZOS)
+        image.save(output, format="JPEG", quality=78, optimize=False, progressive=False, subsampling=1)
     else:
+        # Use JPEG consistently for live frames. Small PNG frames caused
+        # sudden bandwidth spikes and uneven frame delivery on Wi-Fi.
         image.thumbnail(MAX_FRAME_SIZE, Image.Resampling.LANCZOS)
         image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=False,
-                   progressive=False, subsampling=0)
+                   progressive=False, subsampling=1)
     return output.getvalue()
 
 
@@ -214,10 +215,21 @@ async def handler(ws):
                     state["quick_zone_percent"] = max(20, min(80, int(msg.get("zone_percent", 32))))
                 except (TypeError, ValueError):
                     state["quick_zone_percent"] = 32
+                state["quick_fullscreen"] = False
                 state["rect"] = None if state["quick_work"] else state.get("rect")
                 await ws.send(json.dumps({"type": "quick_zone_state", "active": False}))
+                await ws.send(json.dumps({"type": "quick_fullscreen_state", "active": False}))
                 continue
-            if kind == "quick_touch" and state.get("quick_work"):
+            if kind == "quick_fullscreen" and state.get("quick_work"):
+                enabled = bool(msg.get("enabled", False))
+                state["quick_fullscreen"] = enabled
+                state["rect"] = desktop_bounds() if enabled else None
+                state["last_pen"] = time.monotonic()
+                await ws.send(json.dumps({"type": "quick_fullscreen_state", "active": enabled}))
+                await ws.send(json.dumps({"type": "quick_zone_state", "active": enabled}))
+                continue
+            if kind == "quick_touch" and state.get("quick_work") and not state.get("quick_fullscreen"):
+
                 bounds = desktop_bounds()
                 try:
                     nx = max(0.0, min(1.0, float(msg.get("x", 0.5))))
@@ -294,7 +306,7 @@ async def stream_loop():
     next_frame = time.perf_counter()
     while state["running"]:
         active = tuple(clients)
-        if state.get("quick_work") and state.get("rect") and not state.get("drawing"):
+        if state.get("quick_work") and not state.get("quick_fullscreen") and state.get("rect") and not state.get("drawing"):
             if time.monotonic() - float(state.get("last_pen", 0.0)) >= float(state.get("quick_idle", 3)):
                 state["rect"] = None
                 for client in active:
@@ -319,7 +331,7 @@ async def stream_loop():
                 await asyncio.gather(*(client.send(frame) for client in pad_targets), return_exceptions=True)
             except Exception as exc:
                 print("Capture/stream error:", exc)
-        target_fps = 10 if (preview_targets or quick_overview_targets) else STREAM_FPS
+        target_fps = PREVIEW_FPS if (preview_targets or quick_overview_targets) else STREAM_FPS
         next_frame += 1.0 / target_fps
         delay = max(0.0, next_frame - time.perf_counter())
         if delay == 0:
@@ -421,7 +433,7 @@ class App:
         heading.pack(side="left", fill="y", pady=5)
         tk.Label(heading, text="SHADOWPAD", font=("Segoe UI", 22, "bold"), fg="#f4f7fb", bg="#101827").pack(anchor="w")
         tk.Label(heading, text="made by sinner_shadow", font=("Segoe UI", 9, "bold"), fg="#22d3ee", bg="#101827").pack(anchor="w")
-        tk.Label(wrap, text=f"v{APP_VERSION} • Wi-Fi optimized • Quick Work support • multi-monitor", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(6, 10))
+        tk.Label(wrap, text=f"v{APP_VERSION} • Wi-Fi optimized • Quick Work • Full Screen toggle • multi-monitor", font=("Segoe UI", 10), fg="#a9b8cc", bg="#101827").pack(anchor="w", pady=(6, 10))
 
         self.info = tk.Label(wrap, text="Server starting…", font=("Segoe UI", 10), fg="#7dd3fc", bg="#101827", justify="left", anchor="w")
         self.info.pack(fill="x")

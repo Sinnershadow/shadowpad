@@ -24,8 +24,8 @@ public class MainActivity extends Activity {
     private TextView status;
     private PadView pad;
     private FrameLayout padRoot;
-    private Button zoneButton, applyButton, cancelButton, settingsButton;
-    private boolean quickZoneEnabled = true, alignmentEnabled = false, quickWorkEnabled = false, quickZoneActive = false;
+    private Button zoneButton, applyButton, cancelButton, settingsButton, quickModeButton;
+    private boolean quickZoneEnabled = true, alignmentEnabled = false, quickWorkEnabled = false, quickZoneActive = false, quickFullscreen = false;
     private int quickIdleSeconds = 3, quickZonePercent = 32;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private float previousCenterY = 0.5f;
@@ -111,7 +111,16 @@ public class MainActivity extends Activity {
                             runOnUiThread(() -> { if (pad != null) pad.setSelecting(false); updateZoneControls(false); });
                         } else if ("quick_zone_state".equals(type)) {
                             boolean active = o.optBoolean("active", false);
-                            runOnUiThread(() -> quickZoneActive = active);
+                            runOnUiThread(() -> {
+                                if (quickZoneActive != active && pad != null) pad.requestTransition();
+                                quickZoneActive = active;
+                            });
+                        } else if ("quick_fullscreen_state".equals(type)) {
+                            boolean active = o.optBoolean("active", false);
+                            runOnUiThread(() -> {
+                                if (quickFullscreen != active && pad != null) pad.requestTransition();
+                                quickFullscreen = active; quickZoneActive = active; updateQuickModeButton();
+                            });
                         } else if (o.has("message") && !o.optBoolean("ok")) {
                             runOnUiThread(() -> { if (status != null) status.setText(o.optString("message")); });
                         }
@@ -216,7 +225,7 @@ public class MainActivity extends Activity {
                     quickZoneEnabled = quick.isChecked(); alignmentEnabled = align.isChecked();
                     quickWorkEnabled = quickWork.isChecked(); quickIdleSeconds = idleValues[idleSpinner.getSelectedItemPosition()];
                     quickZonePercent = zoneSizeBar.getProgress() + 20;
-                    quickZoneActive = false; saveZoneSettings(); sendQuickWorkConfig();
+                    quickZoneActive = false; quickFullscreen = false; saveZoneSettings(); sendQuickWorkConfig(); updateZoneControls(false);
                 }).create();
         dialog.show();
     }
@@ -241,6 +250,10 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams zp = new FrameLayout.LayoutParams(dp(76), dp(44), Gravity.TOP | Gravity.RIGHT);
         zp.setMargins(0, dp(12), dp(12), 0); padRoot.addView(zoneButton, zp);
         zoneButton.setOnClickListener(v -> beginZoneSelection());
+        quickModeButton = makeOverlayButton("FULL SCREEN", 0xff475569);
+        FrameLayout.LayoutParams qp = new FrameLayout.LayoutParams(dp(124), dp(44), Gravity.TOP | Gravity.RIGHT);
+        qp.setMargins(0, dp(12), dp(96), 0); padRoot.addView(quickModeButton, qp);
+        quickModeButton.setOnClickListener(v -> toggleQuickFullscreen());
         settingsButton = makeOverlayButton("⚙", 0xff334155);
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(48), dp(44), Gravity.TOP | Gravity.LEFT);
         sp.setMargins(dp(12), dp(12), 0, 0); padRoot.addView(settingsButton, sp);
@@ -260,11 +273,29 @@ public class MainActivity extends Activity {
         if (zoneButton == null) return;
         zoneButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (settingsButton != null) settingsButton.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        if (quickModeButton != null) quickModeButton.setVisibility(selecting || !quickWorkEnabled ? View.GONE : View.VISIBLE);
+        updateQuickModeButton();
         applyButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
         cancelButton.setVisibility(selecting ? View.VISIBLE : View.GONE);
     }
     private void sendCommand(JSONObject packet) {
         if (socket != null && socket.isOpen()) socket.send(packet.toString());
+    }
+    private void updateQuickModeButton() {
+        if (quickModeButton == null) return;
+        quickModeButton.setText(quickFullscreen ? "AUTO ZONE" : "FULL SCREEN");
+        quickModeButton.setBackground(buttonBackground(quickFullscreen ? 0xff0e7490 : 0xff475569));
+    }
+    private void toggleQuickFullscreen() {
+        if (!quickWorkEnabled || socket == null || !socket.isOpen()) return;
+        boolean next = !quickFullscreen;
+        try {
+            JSONObject packet = new JSONObject(); packet.put("type", "quick_fullscreen"); packet.put("enabled", next);
+            sendCommand(packet);
+            quickFullscreen = next; quickZoneActive = next;
+            if (pad != null) pad.requestTransition();
+            updateQuickModeButton();
+        } catch (Exception ignored) { }
     }
     private void beginZoneSelection() {
         if (pad == null || socket == null || !socket.isOpen()) return;
@@ -305,7 +336,11 @@ public class MainActivity extends Activity {
     private class PadView extends View {
         private final AtomicReference<Bitmap> pendingFrame = new AtomicReference<>();
         private Bitmap currentFrame;
+        private Bitmap transitionFrame;
+        private long transitionStartMs;
+        private boolean transitionRequested;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint transitionPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint shade = new Paint(); private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint handle = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean drawing, selecting;
@@ -319,16 +354,45 @@ public class MainActivity extends Activity {
             handle.setColor(0xff22d3ee); handle.setStyle(Paint.Style.FILL);
         }
         void setSelecting(boolean value) { selecting=value; drawing=false; invalidate(); }
+        void requestTransition() { transitionRequested=true; }
         void offerFrame(Bitmap bitmap) { Bitmap previous=pendingFrame.getAndSet(bitmap); if(previous!=null&&previous!=bitmap)previous.recycle(); postInvalidateOnAnimation(); }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas); canvas.drawColor(Color.BLACK);
             Bitmap newest=pendingFrame.getAndSet(null);
-            if(newest!=null){ Bitmap old=currentFrame; currentFrame=newest; if(old!=null&&old!=newest&&!old.isRecycled())old.recycle(); }
+            if(newest!=null){
+                Bitmap old=currentFrame;
+                if(old!=null && !old.isRecycled() && old.getWidth()>0 && old.getHeight()>0) {
+                    float oldRatio=(float)old.getWidth()/old.getHeight();
+                    float newRatio=(float)newest.getWidth()/newest.getHeight();
+                    if(transitionRequested || Math.abs(oldRatio-newRatio)>0.025f) {
+                        if(transitionFrame!=null&&!transitionFrame.isRecycled())transitionFrame.recycle();
+                        transitionFrame=old; transitionStartMs=android.os.SystemClock.uptimeMillis();
+                    } else if(old!=newest) old.recycle();
+                }
+                currentFrame=newest;
+                transitionRequested=false;
+            }
             if(currentFrame!=null&&!currentFrame.isRecycled()){
                 float scale=Math.min((float)getWidth()/currentFrame.getWidth(),(float)getHeight()/currentFrame.getHeight());
                 drawWidth=currentFrame.getWidth()*scale; drawHeight=currentFrame.getHeight()*scale;
                 drawLeft=(getWidth()-drawWidth)/2f; drawTop=(getHeight()-drawHeight)/2f;
-                canvas.drawBitmap(currentFrame,null,new RectF(drawLeft,drawTop,drawLeft+drawWidth,drawTop+drawHeight),paint);
+                RectF destination=new RectF(drawLeft,drawTop,drawLeft+drawWidth,drawTop+drawHeight);
+                if(transitionFrame!=null&&!transitionFrame.isRecycled()) {
+                    float progress=Math.min(1f,(android.os.SystemClock.uptimeMillis()-transitionStartMs)/180f);
+                    transitionPaint.setAlpha(Math.round((1f-progress)*255));
+                    canvas.drawBitmap(transitionFrame,null,destination,transitionPaint);
+                    transitionPaint.setAlpha(255);
+                    if(progress>=1f) { transitionFrame.recycle(); transitionFrame=null; }
+                    else postInvalidateOnAnimation();
+                }
+                if(transitionFrame!=null&&!transitionFrame.isRecycled()) {
+                    float progress=Math.min(1f,(android.os.SystemClock.uptimeMillis()-transitionStartMs)/180f);
+                    paint.setAlpha(Math.round(progress*255));
+                    canvas.drawBitmap(currentFrame,null,destination,paint);
+                    paint.setAlpha(255);
+                } else {
+                    canvas.drawBitmap(currentFrame,null,destination,paint);
+                }
                 if(selecting) drawSelection(canvas);
             } else if(selecting) {
                 border.setTextSize(dp(18)); border.setStyle(Paint.Style.FILL);
@@ -418,9 +482,9 @@ public class MainActivity extends Activity {
             switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
                     touchStartX=x; touchStartY=y; penStarted=false; drawing=true;
-                    if (quickWorkEnabled && !quickZoneActive) {
+                    if (quickWorkEnabled && !quickZoneActive && !quickFullscreen) {
                         if (socket != null && socket.isOpen() && drawWidth > 0 && drawHeight > 0) {
-                            try { JSONObject q = new JSONObject(); q.put("type", "quick_touch"); q.put("x", normX(x)); q.put("y", normY(y)); socket.send(q.toString()); quickZoneActive = true; }
+                            try { JSONObject q = new JSONObject(); q.put("type", "quick_touch"); q.put("x", normX(x)); q.put("y", normY(y)); socket.send(q.toString()); requestTransition(); quickZoneActive = true; }
                             catch (Exception ignored) { }
                         }
                         drawing=false; return true;
@@ -436,7 +500,7 @@ public class MainActivity extends Activity {
                     if(penStarted){ sendPoint("up",x,y); }
                     else if(drawing){
                         if(quickWorkEnabled) {
-                            // Once a zone is active, a short tap must remain a normal left click.
+                            // In a selected zone or manual full-screen mode, a short tap is a click.
                             // A drag is handled by the penStarted path above.
                             if (quickZoneActive) { sendPoint("down", x, y); sendPoint("up", x, y); }
                         }
@@ -452,7 +516,7 @@ public class MainActivity extends Activity {
                 default:return true;
             }
         }
-        void releaseFrames(){tapHandler.removeCallbacks(finishTapSequence); pendingTaps.clear(); Bitmap p=pendingFrame.getAndSet(null);if(p!=null&&!p.isRecycled())p.recycle();if(currentFrame!=null&&!currentFrame.isRecycled())currentFrame.recycle();currentFrame=null;}
+        void releaseFrames(){tapHandler.removeCallbacks(finishTapSequence); pendingTaps.clear(); Bitmap p=pendingFrame.getAndSet(null);if(p!=null&&!p.isRecycled())p.recycle();if(currentFrame!=null&&!currentFrame.isRecycled())currentFrame.recycle();if(transitionFrame!=null&&!transitionFrame.isRecycled())transitionFrame.recycle();currentFrame=null;transitionFrame=null;}
     }
     @Override public void onBackPressed(){if(socket!=null)socket.close();if(pad!=null)pad.releaseFrames();pad=null;showConnect(null);}
     @Override protected void onDestroy(){if(socket!=null)socket.close();if(pad!=null)pad.releaseFrames();super.onDestroy();}

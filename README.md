@@ -1,4 +1,4 @@
-# ShadowPad v2.0.1
+# ShadowPad v2.1.0
 
 **Turn your Android tablet into a live screen surface and drawing input for your Windows PC.**
 
@@ -6,12 +6,12 @@
 
 ShadowPad connects an Android tablet to a Windows computer. It streams a selected part of the Windows desktop to the tablet and sends touch or stylus movement back to Windows as mouse input. It is designed for annotating PDFs, writing on presentations, explaining lessons, and controlling a selected desktop area from a tablet.
 
-This is the unified **v2.0.1** release. Android and Windows are two parts of the same ShadowPad release; they do not have separate product version numbers.
+This is the unified **v2.1.0** release. Android and Windows are two parts of the same ShadowPad release; they do not have separate product version numbers.
 
 ## Contents
 
 - [What ShadowPad does](#what-shadowpad-does)
-- [What's new in v2.0.1](#whats-new-in-v201)
+- [What's new in v2.1.0](#whats-new-in-v210)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Install and run](#install-and-run)
@@ -51,16 +51,18 @@ The Android app is the tablet-side display and input surface. It:
 - Displays the live captured zone.
 - Sends touch and stylus coordinates to Windows.
 - Provides an on-screen **ZONE** control to change the selected desktop area without returning to the PC.
+- Provides an on-screen **FULL SCREEN / AUTO ZONE** control when **QUICK WORK** is on.
 - Displays the entire virtual desktop in zone-selection mode, including connected monitors.
 
-## What's new in v2.0.1
+## What's new in v2.1.0
 
-- **Adjustable Quick Work zone:** a new **Quick Work Zone Size** slider in **ZONE SETTINGS** sets the automatic zone from 20% to 80% of the desktop. The default is 32%, and the value is saved on the tablet.
-- **Single tap is a click again:** inside an active Quick Work zone, a short tap sends a normal Windows left click. Dragging still writes, and releasing still finishes the stroke.
-- **DPI-aware pointer:** the Windows companion now declares itself DPI-aware, so the capture area and the injected mouse position use the same physical-pixel space on scaled displays. Pointer offset on 125% and 150% scaling is smaller, and annotation lines land closer to the pen.
-- **Smaller default zone:** the automatic Quick Work zone changed from 42% to 32% of the desktop, which shows more of the document around the writing point.
-- **Unified release numbering:** both components are distributed as ShadowPad v2.0.1 (Android `versionCode` 201).
-- The five-tap Quick Zone gesture, the full virtual-desktop preview, drag to move, corner to resize, release to apply, multi-monitor selection, the pairing PIN, and the configurable desktop shortcuts are unchanged.
+- **Quick Work FULL SCREEN toggle:** a new on-screen button pins the complete Windows virtual desktop as the active work surface. Tap **AUTO ZONE** to return to touch-to-create-zone behavior. The button is shown only while **QUICK WORK** is on, and it is hidden during zone selection.
+- **Manual full-screen work:** taps and pen strokes are sent against the full desktop while FULL SCREEN is active. Automatic zone creation and the inactivity return are suspended until **AUTO ZONE** is selected.
+- **Smoother mode changes:** the Android pad crossfades between the previous and the incoming frame for about 180 ms when Quick Work changes between overview, zone, and full-screen states, or when the frame aspect ratio changes.
+- **More responsive overview:** the full-desktop preview target increased from 10 FPS to 15 FPS, with a smaller preview encode size (1920×1200) and lighter JPEG settings to reduce Wi-Fi delay.
+- **Steadier live-frame bandwidth:** live frames now always use JPEG at quality 82, and the small-region PNG path is gone. This avoids PNG bandwidth spikes on small zones. Zone streaming remains targeted at 24 FPS.
+- **Version numbers:** Android `versionCode` 210 and `versionName` 2.1.0; Windows `APP_VERSION` 2.1.0.
+- Existing configurable zone size, inactivity timeout, PDF pen input, and desktop shortcuts are retained.
 
 ## How it works
 
@@ -106,9 +108,21 @@ The devices must be able to reach each other over the same local network, or thr
 
 ## Install and run
 
-### Windows
+### Android app (APK from Releases)
 
-1. Download and extract the ShadowPad v2.0.1 source package.
+1. Open the [Releases page](https://github.com/Sinnershadow/shadowpad/releases).
+2. Open the latest release, **ShadowPad v2.1.0**.
+3. Download `ShadowPad-2.1.0.apk` from the release assets.
+4. Allow installs from your browser or file manager when Android asks.
+5. Open the APK and install it. Android 8.0 (API 26) or newer is required.
+
+The APK is signed with a standard Android debug key. If you installed an earlier build with a different key, uninstall it once before you install this version.
+
+Each release also lists the workflow artifact while it is retained. The release asset is the file to use.
+
+### Windows companion
+
+1. Download the source (the `windows` folder of this repository, or the source archive of the release).
 2. Open the `windows` folder.
 3. Run `Run-ShadowPad.bat`.
 4. On first run, the script installs the Python dependencies listed in `requirements.txt`.
@@ -121,16 +135,7 @@ py -3 -m pip install -r requirements.txt
 py -3 windows\shadowpad.py
 ```
 
-### Android
-
-**Ready-made APK:** open the [Releases page](https://github.com/Sinnershadow/shadowpad/releases), download `ShadowPad-2.0.1.apk` from release `v2.0.1`, then open the file on the tablet. Allow installation from unknown sources when Android asks for it.
-
-**From source:** the Android project is in the `android` folder.
-
-1. Open the `android` folder in Android Studio.
-2. Let Gradle sync the project.
-3. Build the `app` module.
-4. Install the generated APK on the tablet.
+A prebuilt executable is not published. Build one with the steps in [Build from source](#build-from-source).
 
 ## Connect the tablet
 
@@ -151,7 +156,7 @@ ws://<PC-IP-ADDRESS>:8765
 
 The connected screen has a small **ZONE** button and a gear button for **ZONE SETTINGS**.
 
-1. Check that **Quick Zone** is on in **ZONE SETTINGS**. It is enabled by default.
+1. Open **ZONE SETTINGS** and enable **Quick Zone**.
 2. Return to the live writing surface and tap the screen five times quickly.
 3. ShadowPad requests a full virtual-desktop preview from the Windows companion.
 4. A cyan rectangle marks the active zone. Drag inside it to move it, drag the lower-right handle to resize it, or drag outside it to draw a new rectangle.
@@ -171,10 +176,13 @@ Enable **QUICK WORK** in **ZONE SETTINGS** to show the full desktop on the table
 - **Writing:** press and move to draw; release to finish the stroke.
 - **Single click:** a short tap inside an active zone sends a normal Windows left click.
 - **Return:** after the configured inactivity interval, the app returns to the full-desktop view.
+- **FULL SCREEN:** tap **FULL SCREEN** to use the whole virtual desktop as the work surface. Every tap or stroke is sent to the full desktop, and the inactivity return is paused. Tap **AUTO ZONE** to return to tap-to-create-zone behavior.
+
+The **FULL SCREEN / AUTO ZONE** button sits next to **ZONE** and only appears while **QUICK WORK** is on. It is hidden during zone selection.
 
 ## Multiple monitors
 
-ShadowPad v2.0.1 uses the Windows **virtual desktop** bounds for Android zone selection. This is the combined coordinate space containing all connected displays, rather than only the primary monitor.
+ShadowPad v2.1.0 uses the Windows **virtual desktop** bounds for Android zone selection and for FULL SCREEN mode. This is the combined coordinate space containing all connected displays, rather than only the primary monitor.
 
 Examples of supported layouts include:
 
@@ -188,7 +196,7 @@ The capture area is limited to the virtual desktop reported by Windows. Display 
 
 ## Use the tablet as a pen surface
 
-Once a zone is selected:
+Once a zone is selected, or while FULL SCREEN is active:
 
 - The selected Windows area is fitted inside the tablet display while preserving its aspect ratio.
 - Touch or stylus movement is mapped proportionally to the selected Windows rectangle.
@@ -226,23 +234,39 @@ The Android project uses:
 - Minimum SDK 26.
 - Java-WebSocket 1.5.7.
 
-Build an installable APK locally from the `android` directory:
+Build locally from the `android` directory:
+
+```bash
+gradle --no-daemon assembleDebug
+```
+
+The debug APK is generated at:
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+To build the release APK that the release workflow publishes:
 
 ```bash
 gradle --no-daemon assembleRelease
 ```
 
-The APK is generated at:
+This writes `android/app/build/outputs/apk/release/app-release.apk`. The release build type is signed with the standard debug key, so it installs like a debug build and needs no private keystore.
 
-```text
-android/app/build/outputs/apk/release/app-release.apk
+### Automated APK build and release
+
+`.github/workflows/android-apk.yml` builds the release APK. It runs on a push of a `v*` tag, on a published release, or by manual **workflow_dispatch**. The job reads the version from `VERSION`, builds with Gradle 8.9 and JDK 17, names the file `ShadowPad-<version>.apk`, uploads it as a workflow artifact, and—for a tag push—attaches it to the GitHub Release.
+
+To publish a new version:
+
+```bash
+echo "2.1.1" > VERSION
+git tag v2.1.1
+git push origin main v2.1.1
 ```
 
-The release build type uses the standard Android debug signing key, so the APK installs on a tablet by sideloading. It is not suitable for publishing to Google Play. Use `assembleDebug` if you want a debug build at `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-### GitHub Actions
-
-`.github/workflows/android-apk.yml` builds the release APK on every `v*` tag push, and it can also be started by hand with **Run workflow**. On a tag push it attaches the APK to the GitHub Release for that tag as `ShadowPad-<version>.apk`, where the version comes from the `VERSION` file. Each run also uploads the APK as a workflow artifact.
+Then create the release for tag `v2.1.1`. The workflow uploads the APK to that release.
 
 ### Windows executable
 
@@ -265,7 +289,7 @@ This installs PyInstaller and creates a standalone Windows executable in `window
 
 The Windows server listens on available network interfaces so the tablet can connect over Wi-Fi or USB tethering. Allow the application through Windows Firewall only on networks you trust.
 
-**Security note:** v2.0.1 uses `ws://` without transport encryption. The six-digit PIN is a basic pairing check, not strong authentication or encryption. Use ShadowPad on a trusted private network. Do not expose port 8765 directly to the public internet or forward it from your router.
+**Security note:** v2.1.0 uses `ws://` without transport encryption. The six-digit PIN is a basic pairing check, not strong authentication or encryption. Use ShadowPad on a trusted private network. Do not expose port 8765 directly to the public internet or forward it from your router.
 
 ## Troubleshooting
 
@@ -284,6 +308,12 @@ The Windows server listens on available network interfaces so the tablet can con
 - Make sure Windows is not in a locked or secure-desktop state.
 - If monitors were connected or rearranged after starting ShadowPad, restart the Windows companion and reconnect.
 
+### The FULL SCREEN button is missing
+
+- The button shows only while **QUICK WORK** is on. Enable it in **ZONE SETTINGS**.
+- The button is hidden during zone selection. Apply or cancel the selection first.
+- Update the Windows companion too. Older companions do not understand the full-screen command.
+
 ### The selected zone does not line up with the monitors
 
 - Check Windows Display Settings and confirm the monitor arrangement.
@@ -292,14 +322,14 @@ The Windows server listens on available network interfaces so the tablet can con
 
 ### Pen input does not reach the target application
 
-- Confirm that a zone is selected and the tablet is connected.
+- Confirm that a zone is selected or FULL SCREEN is active, and the tablet is connected.
 - Keep the target application visible within the selected zone.
 - If the target application runs as Administrator, run ShadowPad at the same privilege level.
 - Some applications require native Windows Ink or pressure-aware pen input; those features are not provided by the current mouse-input bridge.
 
 ### Mouse or keyboard hook errors
 
-Close ShadowPad and restart the latest v2.0.1 build. If the Windows input stops responding, terminate the ShadowPad/Python process from Task Manager before trying again. Do not keep using a build that interferes with normal input.
+Close ShadowPad and restart the latest v2.1.0 build. If the Windows input stops responding, terminate the ShadowPad/Python process from Task Manager before trying again. Do not keep using a build that interferes with normal input.
 
 ## Known limitations
 
@@ -307,13 +337,14 @@ Close ShadowPad and restart the latest v2.0.1 build. If the Windows input stops 
 - The current WebSocket transport is not encrypted.
 - Streaming latency and image quality depend on the PC, selected area, and network.
 - Very small zones cannot show more detail than the original desktop pixels contain.
+- FULL SCREEN mode sends input to the whole virtual desktop, so the Windows pointer follows the pen across every monitor.
 - The multi-monitor picker uses the Windows virtual desktop rectangle. Large gaps between displays can appear as empty space.
 - Changing monitor arrangement, scaling, rotation, or resolution while connected may require restarting the Windows companion and reconnecting.
 
 ## Project layout
 
 ```text
-ShadowPad-v2.0.1/
+ShadowPad-v2.1.0/
 ├── .github/
 │   └── workflows/
 │       └── android-apk.yml
@@ -326,8 +357,9 @@ ShadowPad-v2.0.1/
 │   ├── assets/
 │   ├── windows/
 │   │   └── shadowpad.py
-│   ├── README-WINDOWS.md
 │   ├── requirements.txt
+│   ├── README-WINDOWS.md
+│   ├── ShadowPad-Desktop.spec
 │   ├── Run-ShadowPad.bat
 │   └── Build-Windows-EXE.bat
 ├── README.md
@@ -337,7 +369,7 @@ ShadowPad-v2.0.1/
 
 ## Credits
 
-**ShadowPad v2.0.1**  
+**ShadowPad v2.1.0**
 Made by **sinner_shadow**.
 
 Your tablet. Your screen. Your workspace.
